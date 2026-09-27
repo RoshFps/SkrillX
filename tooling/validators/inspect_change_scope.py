@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_POLICY = ROOT / ".guardrails" / "change-scope.yaml"
+DEFAULT_POLICY = ROOT / ".proof" / "change-scope.yaml"
 LIMIT_KEYS = (
     "max_files",
     "max_added_lines",
@@ -347,7 +347,7 @@ def render_markdown(result: dict[str, Any], mode: str) -> str:
         lines.append(f"| {label} | {metrics[f'{prefix}files']} | {added} | {changed - added} | {changed} |")
     lines.extend([
         "",
-        "Only counted changes are compared with limits. Exclusions come from `.guardrails/change-scope.yaml`.",
+        "Only counted changes are compared with limits. Exclusions come from `.proof/change-scope.yaml`.",
         f"Binary files: {metrics['binary_files']} counted, {metrics['excluded_binary_files']} excluded. Binary files count toward file totals; their line counts are unavailable and omitted.",
         "",
         "The published check keeps the stable name **PR Change Scope** for existing rulesets and evidence consumers.",

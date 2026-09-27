@@ -13,7 +13,7 @@ def main() -> int:
     parser.add_argument(
         "--policy",
         type=Path,
-        default=Path(".guardrails/ground-truth-ai.yaml"),
+        default=Path(".proof/ground-truth-ai.yaml"),
     )
     args = parser.parse_args()
     try:

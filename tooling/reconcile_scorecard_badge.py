@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Guardrails v2 installer-owned runtime.
+# Proof installer-owned runtime.
 """Reconcile and render the newest trustworthy PR scorecard for GitHub Pages."""
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 
-WORKFLOW_NAME = "Guardrail Scorecard"
-WORKFLOW_FILE = ".github/workflows/guardrails-scorecard.yml"
+WORKFLOW_NAME = "Proof Scorecard"
+WORKFLOW_FILE = ".github/workflows/proof-scorecard.yml"
 VALID_EVENTS = {"pull_request_target", "pull_request_review"}
 VALID_CONCLUSIONS = {"success", "failure"}
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
@@ -443,7 +443,7 @@ def exact_artifact(listing: dict[str, Any], run: dict[str, Any]) -> dict[str, An
         or any(not isinstance(item, dict) for item in artifacts)
     ):
         raise APIResponseError("artifact listing is incomplete or malformed")
-    expected = f"guardrail-scorecard-{run['id']}-{run['run_attempt']}"
+    expected = f"proof-scorecard-{run['id']}-{run['run_attempt']}"
     matching = [
         item
         for item in artifacts
@@ -519,7 +519,7 @@ class GitHubClient:
 
 
 def completed_runs(client: GitHubClient, repository: str) -> Iterator[dict[str, Any]]:
-    encoded_workflow = quote("guardrails-scorecard.yml", safe="")
+    encoded_workflow = quote("proof-scorecard.yml", safe="")
     for page in range(1, MAX_RUN_PAGES + 1):
         payload = client.json(
             f"https://api.github.com/repos/{repository}/actions/workflows/{encoded_workflow}/runs"
@@ -670,7 +670,7 @@ def reconcile(
             raise
         except ArtifactRejected as error:
             raise CandidateRejected(str(error)) from error
-        with tempfile.TemporaryDirectory(prefix="guardrails-scorecard-") as directory:
+        with tempfile.TemporaryDirectory(prefix="proof-scorecard-") as directory:
             root = Path(directory)
             extracted = candidate_value(
                 lambda: extract_artifact(payload, root / "artifact")
@@ -809,10 +809,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--token", default=os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     )
-    parser.add_argument("--pages-access", default=os.environ.get("GUARDRAILS_SCORECARD_BADGE_PAGES_ACCESS", ""))
+    parser.add_argument("--pages-access", default=os.environ.get("PROOF_SCORECARD_BADGE_PAGES_ACCESS", ""))
     parser.add_argument("--repository-root", type=Path, default=Path("."))
     parser.add_argument(
-        "--renderer", type=Path, default=Path(".guardrails/render_scorecard_badge.py")
+        "--renderer", type=Path, default=Path(".proof/render_scorecard_badge.py")
     )
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--github-output", required=True, type=Path)

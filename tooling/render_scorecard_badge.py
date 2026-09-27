@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Guardrails v2 installer-owned runtime.
-"""Validate a Guardrails scorecard and render a bounded public status site."""
+# Proof installer-owned runtime.
+"""Validate a Proof scorecard and render a bounded public status site."""
 
 from __future__ import annotations
 
@@ -442,7 +442,7 @@ def _svg(metadata: dict[str, Any]) -> str:
 def _markdown(metadata: dict[str, Any]) -> str:
     return f"""# Latest PR Scorecard
 
-![{metadata["message"]}](guardrails-badge.svg)
+![{metadata["message"]}](proof-badge.svg)
 
 | Field | Value |
 | --- | --- |
@@ -461,7 +461,7 @@ def _markdown(metadata: dict[str, Any]) -> str:
 
 Failed means a reported failure. Blocked means the producer reported a blocker. Unverified means no usable result was available.
 
-ALLOW means the enforced guardrails are satisfied for this snapshot; it does not establish mergeability or release readiness.
+ALLOW means the enforced controls are satisfied for this snapshot; it does not establish mergeability or release readiness.
 This is a published PR snapshot. The source timestamp does not prove it matches the current PR head or current main.
 Test totals, security finding counts, and coverage percentages are not collected in this summary.
 {_scope_markdown(metadata["change_scope"])}
@@ -619,7 +619,7 @@ def _html(metadata: dict[str, Any]) -> str:
   <p class="intro">A clear view of the latest published pull-request evaluation.</p>
   <section class="status-panel {tone}" aria-label="Scorecard status">
     <div><div class="status-label"><span class="status-dot" aria-hidden="true"></span>{safe['status']}</div>
-      <h2>{headline}</h2><p>ALLOW means the enforced guardrails are satisfied for this snapshot. It does not establish mergeability or release readiness.</p></div>
+      <h2>{headline}</h2><p>ALLOW means the enforced controls are satisfied for this snapshot. It does not establish mergeability or release readiness.</p></div>
     <dl class="decision"><dt>Policy decision</dt><dd>{safe['decision'].upper()}</dd></dl>
   </section>
   <div class="metrics">{''.join(cards)}</div>
@@ -645,7 +645,7 @@ def _html(metadata: dict[str, Any]) -> str:
   <details><summary>Verification details</summary>
     <p class="digest">Subject digest<code>{safe['subject_digest']}</code></p>
   </details>
-  <footer><img src="guardrails-badge.svg" alt="{safe['message']}" width="216" height="20">
+  <footer><img src="proof-badge.svg" alt="{safe['message']}" width="216" height="20">
     <nav class="formats" aria-label="Report formats"><a href="scorecard.json">Summary JSON</a><a href="scorecard.md">Summary Markdown</a></nav>
   </footer>
 </main>
@@ -721,7 +721,7 @@ def render_badge(
             source_run_created_at,
             expected_revision,
         )
-        (temporary / "guardrails-badge.svg").write_text(
+        (temporary / "proof-badge.svg").write_text(
             _svg(metadata), encoding="utf-8"
         )
         (temporary / "scorecard.json").write_text(
@@ -739,7 +739,7 @@ def render_badge(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Render a bounded public Guardrails scorecard badge"
+        description="Render a bounded public Proof scorecard badge"
     )
     parser.add_argument("--source-dir", required=True, type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)

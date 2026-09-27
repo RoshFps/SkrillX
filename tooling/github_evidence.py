@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect nested Guardrails v2 evidence from GitHub checks and PR reviews."""
+"""Collect nested Proof evidence from GitHub checks and PR reviews."""
 
 from __future__ import annotations
 
@@ -71,10 +71,10 @@ def bounded_result(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def evaluator_module() -> Any:
-    path = ROOT / "guardrails" / "evaluate.py"
+    path = ROOT / "proof" / "evaluate.py"
     if not path.exists():
-        path = ROOT / ".guardrails" / "evaluate.py"
-    spec = importlib.util.spec_from_file_location("guardrails_v2_evaluator", path)
+        path = ROOT / ".proof" / "evaluate.py"
+    spec = importlib.util.spec_from_file_location("proof_v2_evaluator", path)
     if not spec or not spec.loader:
         raise ValueError(f"cannot load evaluator: {path}")
     module = importlib.util.module_from_spec(spec)
@@ -763,14 +763,14 @@ def collect_checks(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Collect selected Guardrails v2 GitHub check evidence")
+    parser = argparse.ArgumentParser(description="Collect selected Proof GitHub check evidence")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
     parser.add_argument("--revision", required=True)
     parser.add_argument("--token", default=os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
-    parser.add_argument("--policy", type=Path, default=Path(".guardrails/policy.yaml"))
-    parser.add_argument("--profiles", type=Path, default=Path(".guardrails/profiles.yaml"))
-    parser.add_argument("--catalog", type=Path, default=Path(".guardrails/control-catalog.yaml"))
-    parser.add_argument("--providers", type=Path, default=Path(".guardrails/providers.yaml"))
+    parser.add_argument("--policy", type=Path, default=Path(".proof/policy.yaml"))
+    parser.add_argument("--profiles", type=Path, default=Path(".proof/profiles.yaml"))
+    parser.add_argument("--catalog", type=Path, default=Path(".proof/control-catalog.yaml"))
+    parser.add_argument("--providers", type=Path, default=Path(".proof/providers.yaml"))
     parser.add_argument("--trusted-base-revision", required=True)
     parser.add_argument("--trusted-workflow-ref", required=True)
     parser.add_argument("--operation", choices=("change", "release"), default="change")

@@ -17,7 +17,7 @@ from pathlib import Path
 def trusted_module(source: str, installed: str):
     """Load this distribution's helpers, never executable code from --target."""
     here = Path(__file__).resolve()
-    path = here.parent / installed if here.parent.name == ".guardrails" else here.parents[1] / source
+    path = here.parent / installed if here.parent.name == ".proof" else here.parents[1] / source
     previous = sys.dont_write_bytecode
     try:
         sys.dont_write_bytecode = True
@@ -110,11 +110,11 @@ def github_setup(target: Path, repository: str, selected: dict, providers: dict,
     needed_variables = {command[0]: None for control, command in producer.COMMAND_PRODUCERS.items()
                         if control in selected and command[1] == selected[control]["authoritative"]}
     if "github-codeql" in selected_providers:
-        needed_variables["GUARDRAILS_CODEQL_LANGUAGES"] = None
+        needed_variables["PROOF_CODEQL_LANGUAGES"] = None
     if "github-dependency-review" in selected_providers:
-        needed_variables["GUARDRAILS_DEPENDENCY_REVIEW_ENABLED"] = "true"
+        needed_variables["PROOF_DEPENDENCY_REVIEW_ENABLED"] = "true"
     if "github-artifact-attestations" in selected_providers:
-        needed_variables["GUARDRAILS_ARTIFACT_PATH"] = None
+        needed_variables["PROOF_ARTIFACT_PATH"] = None
     for name, expected in sorted(needed_variables.items()):
         value = variables.get(name) if variables is not None else None
         status = "unverified" if value is None else "configured" if isinstance(value, str) and value.strip() and (expected is None or value == expected) else "action_needed"
@@ -141,7 +141,7 @@ def github_setup(target: Path, repository: str, selected: dict, providers: dict,
             else "GitHub did not expose both settings; lack of visibility is not evidence they are disabled.",
             "Inspect repository Settings > Code security; the Secret Scan workflow must verify settings and alerts with SECURITY_SETTINGS_TOKEN.")
     add("github.producer-evidence", "unverified", "Only setup metadata was queried; no check runs, findings, or secret values were collected.",
-        "Open a representative PR and inspect its Guardrail Scorecard; metadata alone cannot satisfy a control.")
+        "Open a representative PR and inspect its Proof Scorecard; metadata alone cannot satisfy a control.")
     return rows
 
 
@@ -178,7 +178,7 @@ def adapter_setup(target: Path, selected: dict, providers: dict, environment: di
             available = bool(shutil.which(contract["binary"]))
             rows.append({"id": f"provider.{provider_id}.adapter", "status": "configured",
                          "message": f"Adapter owns the {contract['binary']} command shape; the CLI is {'on PATH' if available else 'not on PATH'} locally and was not executed.",
-                         "next_step": f"Run .guardrails/adapter.py {provider_id} locally or the {provider['display_name']} workflow on a PR to produce evidence."})
+                         "next_step": f"Run .proof/adapter.py {provider_id} locally or the {provider['display_name']} workflow on a PR to produce evidence."})
         for name in credential_names:
             present = bool(environment.get(name, "").strip())
             rows.append({"id": f"local.credential.{name}", "status": "unverified",
@@ -205,18 +205,18 @@ def diagnose(target: Path, *, operation: str = "change", environment: dict | Non
     def add(identifier, status, message, next_step):
         checks.append({"id": identifier, "status": status, "message": message, "next_step": next_step})
 
-    validator = trusted_module("guardrails/validate_repository.py", "validators/validate_repository.py")
-    missing = [name for name in validator.REQUIRED_FILES if not (target / ".guardrails" / name).is_file()]
+    validator = trusted_module("proof/validate_repository.py", "validators/validate_repository.py")
+    missing = [name for name in validator.REQUIRED_FILES if not (target / ".proof" / name).is_file()]
     add("runtime", "action_needed" if missing else "configured",
         "Missing runtime files: " + ", ".join(missing) if missing else "Installed runtime files are present; contents have not been executed.",
         "Run tooling/install.py --target <repo> --refresh-existing from a trusted release." if missing
         else "Use the repository validation check to validate installed contracts.")
 
-    evaluator = trusted_module("guardrails/evaluate.py", "evaluate.py")
-    producer = trusted_module("tooling/produce_guardrail_evidence.py", "produce.py")
+    evaluator = trusted_module("proof/evaluate.py", "evaluate.py")
+    producer = trusted_module("tooling/produce_proof_evidence.py", "produce.py")
     selected, providers = {}, {}
     try:
-        documents = [read_object(target, f".guardrails/{name}.yaml")
+        documents = [read_object(target, f".proof/{name}.yaml")
                      for name in ("policy", "profiles", "control-catalog", "providers")]
         for subject in ("git-commit", "pull-request", "artifact", "environment"):
             active, _, providers = evaluator.effective_controls(*documents, operation, subject)
@@ -230,7 +230,7 @@ def diagnose(target: Path, *, operation: str = "change", environment: dict | Non
     except (OSError, ValueError, KeyError, TypeError):
         selected, providers = {}, {}
         add("configuration", "action_needed", "Installed policy, profiles, catalog, or providers are unreadable or invalid.",
-            "Validate .guardrails/*.yaml with the repository validator; review the policy and provider selections.")
+            "Validate .proof/*.yaml with the repository validator; review the policy and provider selections.")
 
     code, root = git_probe(["rev-parse", "--show-toplevel"], target)
     repository = code == 0 and Path(root).resolve() == target
@@ -256,7 +256,7 @@ def diagnose(target: Path, *, operation: str = "change", environment: dict | Non
 
     if "repository-ground-truth" in selected:
         try:
-            truth = read_object(target, ".guardrails/ground-truth-ai.yaml")
+            truth = read_object(target, ".proof/ground-truth-ai.yaml")
             entries = truth.get("documents")
             valid = truth.get("version") == 1 and isinstance(entries, list) and bool(entries)
             if valid:
@@ -272,14 +272,14 @@ def diagnose(target: Path, *, operation: str = "change", environment: dict | Non
             valid = False
         add("ground-truth", "configured" if valid else "action_needed",
             "Declared documents exist and are nonempty; accuracy still needs review." if valid else "Ground-truth declaration is invalid, empty, or references missing/empty documents.",
-            "Set .guardrails/ground-truth-ai.yaml documents to real repository-relative documentation paths.")
+            "Set .proof/ground-truth-ai.yaml documents to real repository-relative documentation paths.")
 
-    working_directory = environment.get("GUARDRAILS_WORKING_DIRECTORY", ".").strip() or "."
+    working_directory = environment.get("PROOF_WORKING_DIRECTORY", ".").strip() or "."
     working = (target / working_directory).resolve()
     valid_working = working.is_relative_to(target) and working.is_dir()
     add("local.working-directory", "configured" if valid_working else "action_needed",
         "Working directory is inside the repository." if valid_working else "Working directory is missing or escapes the repository.",
-        "Set GUARDRAILS_WORKING_DIRECTORY to an existing repository-relative directory.")
+        "Set PROOF_WORKING_DIRECTORY to an existing repository-relative directory.")
 
     for control_id, selection in sorted(selected.items()):
         provider_id = selection["authoritative"]
@@ -332,7 +332,7 @@ def main() -> int:
     if args.json:
         print(json.dumps(report, indent=2))
     else:
-        print("Guardrails Setup Diagnostic\nConfiguration is not passing evidence. No producers were run.\n")
+        print("Proof Setup Diagnostic\nConfiguration is not passing evidence. No producers were run.\n")
         for row in report["checks"]:
             print(f"[{row['status'].upper()}] {row['id']}: {row['message']}\n  Next: {row['next_step']}")
         print("\n" + " | ".join(f"{key}: {value}" for key, value in report["summary"].items()))

@@ -7,8 +7,8 @@ to the four evidence statuses. Consumers supply arguments and configuration,
 never the verb. Non-passing outcomes carry a standard reason code so reports
 can distinguish a missing credential from findings or an incomplete analysis.
 
-Installed as ``.guardrails/adapter.py``. Writes a nested v2 evidence fragment
-that ``scan.py`` merges from ``.artifacts/guardrails/evidence/`` and that the
+Installed as ``.proof/adapter.py``. Writes a nested v2 evidence fragment
+that ``scan.py`` merges from ``.artifacts/proof/evidence/`` and that the
 provider workflow templates upload and summarize. Exit status is 0 only when
 the provider returned ``passed``.
 """
@@ -359,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--revision", default="", help="exact revision the evidence must bind to (default: HEAD)")
     parser.add_argument("--args", default=None, help="extra provider arguments; defaults to the provider's *_ARGS variable")
     parser.add_argument("--timeout", type=int, default=1800, help="seconds per provider command")
-    parser.add_argument("--evidence-dir", type=Path, default=None, help="default: <target>/.artifacts/guardrails/evidence")
+    parser.add_argument("--evidence-dir", type=Path, default=None, help="default: <target>/.artifacts/proof/evidence")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     target = args.target.resolve()
@@ -375,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     revision, outcome = run_provider(args.provider, target, revision=args.revision or None, arguments=arguments, timeout=args.timeout)
     document = fragment(args.provider, revision, outcome)
-    evidence_dir = args.evidence_dir.resolve() if args.evidence_dir else target / ".artifacts" / "guardrails" / "evidence"
+    evidence_dir = args.evidence_dir.resolve() if args.evidence_dir else target / ".artifacts" / "proof" / "evidence"
     try:
         path = write_fragment(document, evidence_dir, args.provider)
     except (OSError, ValueError) as error:
