@@ -1,0 +1,482 @@
+name: AI PR Review
+
+# Four advisory AI reviewers (engineering, QA, security, repository standards)
+# and a report-only consolidation job. Each role job runs the repository-owned
+# AI_REVIEW_COMMAND from the pull request's base revision (`trusted/`) against
+# the head revision (`candidate/`), so a pull request cannot change the code
+# that receives ANTHROPIC_API_KEY. Dependencies install first, in a separate
+# step without the key, through the optional AI_REVIEW_SETUP_COMMAND. No pull-request code runs in these jobs; the
+# reviewer only reads the diff. The command receives AI_REVIEW_ROLE,
+# AI_REVIEW_RESULT, AI_REVIEW_TARGET, AI_REVIEW_BASE_SHA, AI_REVIEW_HEAD_SHA,
+# and AI_REVIEW_MODEL, and exits non-zero when it cannot complete the review or
+# when unresolved P0/P1 findings remain. Every job is skipped until
+# AI_REVIEW_COMMAND (or the workflow_call input review-command) is configured;
+# a skipped check is never a pass. AI review is advisory-only and must not be a
+# required status check.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_call:
+    inputs:
+      review-command:
+        description: Trusted repository-owned AI review adapter command, run from the base revision.
+        required: false
+        type: string
+        default: ''
+      review-setup-command:
+        description: Optional dependency setup, run from the base revision before the review step and without the provider key.
+        required: false
+        type: string
+        default: ''
+      review-working-directory:
+        description: Directory inside the head revision whose changes are reviewed.
+        required: false
+        type: string
+        default: '.'
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: false
+
+concurrency:
+  group: ai-pr-review-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  engineering:
+    name: AI Engineering Review
+    if: ${{ (inputs.review-command || vars.AI_REVIEW_COMMAND) != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AI_REVIEW_ROLE: engineering
+      AI_REVIEW_COMMAND: ${{ inputs.review-command || vars.AI_REVIEW_COMMAND }}
+      AI_REVIEW_SETUP_COMMAND: ${{ inputs.review-setup-command || vars.AI_REVIEW_SETUP_COMMAND }}
+      AI_REVIEW_WORKING_DIRECTORY: ${{ inputs.review-working-directory || vars.AI_REVIEW_WORKING_DIRECTORY || '.' }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Check out the candidate revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the trusted reviewer from the base revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          fetch-depth: 1
+          persist-credentials: false
+      # Installs dependencies without the provider key, so nothing an installer runs can read it.
+      - name: Prepare engineering reviewer
+        if: ${{ env.AI_REVIEW_SETUP_COMMAND != '' }}
+        working-directory: trusted
+        shell: bash
+        run: bash -euo pipefail -c "${AI_REVIEW_SETUP_COMMAND}"
+      - name: Run engineering reviewer
+        id: review
+        working-directory: trusted
+        shell: bash
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
+        run: |
+          set -euo pipefail
+          export AI_REVIEW_RESULT="${RUNNER_TEMP}/ai-review/${AI_REVIEW_ROLE}.json"
+          export AI_REVIEW_TARGET="${GITHUB_WORKSPACE}/candidate/${AI_REVIEW_WORKING_DIRECTORY}"
+          export AI_REVIEW_BASE_SHA="${BASE_SHA}" AI_REVIEW_HEAD_SHA="${HEAD_SHA}"
+          mkdir -p "${RUNNER_TEMP}/ai-review"
+          status=0
+          bash -euo pipefail -c "${AI_REVIEW_COMMAND}" || status=$?
+          if [[ ! -s "${AI_REVIEW_RESULT}" ]]; then
+            echo "::error::The reviewer wrote no result file (exit ${status})." >&2
+            exit $(( status == 0 ? 1 : status ))
+          fi
+          jq -e 'type == "object" and (.findings | type == "array" and all(.[]; type == "object"))' "${AI_REVIEW_RESULT}" > /dev/null
+          echo "written=true" >> "${GITHUB_OUTPUT}"
+          exit "${status}"
+      # Optional, self-reported finding counts for the Proof scorecard: never changes this check's result.
+      - name: Package self-reported finding counts
+        id: measurements
+        if: ${{ always() && (steps.review.outcome == 'success' || steps.review.outcome == 'failure') }}
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.review.outcome }}
+        run: |
+          result="${RUNNER_TEMP}/ai-review/${AI_REVIEW_ROLE}.json"
+          if [[ ! -f trusted/.proof/measurements.py || ! -s "${result}" ]]; then
+            echo "No Proof runtime or reviewer result file; the scorecard will show finding counts as not collected."
+            exit 0
+          fi
+          input="${RUNNER_TEMP}/proof-measurements-input.json"
+          if python3 trusted/.proof/measurements.py review-findings "${result}" --output "${input}" \
+              && python3 trusted/.proof/measurements.py package --control ai-engineering-review --input "${input}" \
+                --outcome "${OUTCOME}" --head-sha "${HEAD_SHA}" --output "${RUNNER_TEMP}/proof-measurements/proof-measurements.json"; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::Finding counts were not packaged; the check result is unaffected."
+          fi
+      - name: Upload self-reported finding counts
+        if: ${{ always() && steps.measurements.outputs.present == 'true' }}
+        # Optional display metadata: an upload failure must not change the check result.
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: proof-measurements-ai-engineering-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proof-measurements/proof-measurements.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload engineering findings
+        if: ${{ always() && steps.review.outputs.written == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ai-review-engineering
+          path: ${{ runner.temp }}/ai-review/engineering.json
+          if-no-files-found: error
+          retention-days: 14
+
+  qa:
+    name: AI QA Review
+    if: ${{ (inputs.review-command || vars.AI_REVIEW_COMMAND) != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AI_REVIEW_ROLE: qa
+      AI_REVIEW_COMMAND: ${{ inputs.review-command || vars.AI_REVIEW_COMMAND }}
+      AI_REVIEW_SETUP_COMMAND: ${{ inputs.review-setup-command || vars.AI_REVIEW_SETUP_COMMAND }}
+      AI_REVIEW_WORKING_DIRECTORY: ${{ inputs.review-working-directory || vars.AI_REVIEW_WORKING_DIRECTORY || '.' }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Check out the candidate revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the trusted reviewer from the base revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          fetch-depth: 1
+          persist-credentials: false
+      # Installs dependencies without the provider key, so nothing an installer runs can read it.
+      - name: Prepare QA reviewer
+        if: ${{ env.AI_REVIEW_SETUP_COMMAND != '' }}
+        working-directory: trusted
+        shell: bash
+        run: bash -euo pipefail -c "${AI_REVIEW_SETUP_COMMAND}"
+      - name: Run QA reviewer
+        id: review
+        working-directory: trusted
+        shell: bash
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
+        run: |
+          set -euo pipefail
+          export AI_REVIEW_RESULT="${RUNNER_TEMP}/ai-review/${AI_REVIEW_ROLE}.json"
+          export AI_REVIEW_TARGET="${GITHUB_WORKSPACE}/candidate/${AI_REVIEW_WORKING_DIRECTORY}"
+          export AI_REVIEW_BASE_SHA="${BASE_SHA}" AI_REVIEW_HEAD_SHA="${HEAD_SHA}"
+          mkdir -p "${RUNNER_TEMP}/ai-review"
+          status=0
+          bash -euo pipefail -c "${AI_REVIEW_COMMAND}" || status=$?
+          if [[ ! -s "${AI_REVIEW_RESULT}" ]]; then
+            echo "::error::The reviewer wrote no result file (exit ${status})." >&2
+            exit $(( status == 0 ? 1 : status ))
+          fi
+          jq -e 'type == "object" and (.findings | type == "array" and all(.[]; type == "object"))' "${AI_REVIEW_RESULT}" > /dev/null
+          echo "written=true" >> "${GITHUB_OUTPUT}"
+          exit "${status}"
+      # Optional, self-reported finding counts for the Proof scorecard: never changes this check's result.
+      - name: Package self-reported finding counts
+        id: measurements
+        if: ${{ always() && (steps.review.outcome == 'success' || steps.review.outcome == 'failure') }}
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.review.outcome }}
+        run: |
+          result="${RUNNER_TEMP}/ai-review/${AI_REVIEW_ROLE}.json"
+          if [[ ! -f trusted/.proof/measurements.py || ! -s "${result}" ]]; then
+            echo "No Proof runtime or reviewer result file; the scorecard will show finding counts as not collected."
+            exit 0
+          fi
+          input="${RUNNER_TEMP}/proof-measurements-input.json"
+          if python3 trusted/.proof/measurements.py review-findings "${result}" --output "${input}" \
+              && python3 trusted/.proof/measurements.py package --control ai-qa-review --input "${input}" \
+                --outcome "${OUTCOME}" --head-sha "${HEAD_SHA}" --output "${RUNNER_TEMP}/proof-measurements/proof-measurements.json"; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::Finding counts were not packaged; the check result is unaffected."
+          fi
+      - name: Upload self-reported finding counts
+        if: ${{ always() && steps.measurements.outputs.present == 'true' }}
+        # Optional display metadata: an upload failure must not change the check result.
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: proof-measurements-ai-qa-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proof-measurements/proof-measurements.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload QA findings
+        if: ${{ always() && steps.review.outputs.written == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ai-review-qa
+          path: ${{ runner.temp }}/ai-review/qa.json
+          if-no-files-found: error
+          retention-days: 14
+
+  security:
+    name: AI Security Review
+    if: ${{ (inputs.review-command || vars.AI_REVIEW_COMMAND) != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AI_REVIEW_ROLE: security
+      AI_REVIEW_COMMAND: ${{ inputs.review-command || vars.AI_REVIEW_COMMAND }}
+      AI_REVIEW_SETUP_COMMAND: ${{ inputs.review-setup-command || vars.AI_REVIEW_SETUP_COMMAND }}
+      AI_REVIEW_WORKING_DIRECTORY: ${{ inputs.review-working-directory || vars.AI_REVIEW_WORKING_DIRECTORY || '.' }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Check out the candidate revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the trusted reviewer from the base revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          fetch-depth: 1
+          persist-credentials: false
+      # Installs dependencies without the provider key, so nothing an installer runs can read it.
+      - name: Prepare security reviewer
+        if: ${{ env.AI_REVIEW_SETUP_COMMAND != '' }}
+        working-directory: trusted
+        shell: bash
+        run: bash -euo pipefail -c "${AI_REVIEW_SETUP_COMMAND}"
+      - name: Run security reviewer
+        id: review
+        working-directory: trusted
+        shell: bash
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
+        run: |
+          set -euo pipefail
+          export AI_REVIEW_RESULT="${RUNNER_TEMP}/ai-review/${AI_REVIEW_ROLE}.json"
+          export AI_REVIEW_TARGET="${GITHUB_WORKSPACE}/candidate/${AI_REVIEW_WORKING_DIRECTORY}"
+          export AI_REVIEW_BASE_SHA="${BASE_SHA}" AI_REVIEW_HEAD_SHA="${HEAD_SHA}"
+          mkdir -p "${RUNNER_TEMP}/ai-review"
+          status=0
+          bash -euo pipefail -c "${AI_REVIEW_COMMAND}" || status=$?
+          if [[ ! -s "${AI_REVIEW_RESULT}" ]]; then
+            echo "::error::The reviewer wrote no result file (exit ${status})." >&2
+            exit $(( status == 0 ? 1 : status ))
+          fi
+          jq -e 'type == "object" and (.findings | type == "array" and all(.[]; type == "object"))' "${AI_REVIEW_RESULT}" > /dev/null
+          echo "written=true" >> "${GITHUB_OUTPUT}"
+          exit "${status}"
+      # Optional, self-reported finding counts for the Proof scorecard: never changes this check's result.
+      - name: Package self-reported finding counts
+        id: measurements
+        if: ${{ always() && (steps.review.outcome == 'success' || steps.review.outcome == 'failure') }}
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.review.outcome }}
+        run: |
+          result="${RUNNER_TEMP}/ai-review/${AI_REVIEW_ROLE}.json"
+          if [[ ! -f trusted/.proof/measurements.py || ! -s "${result}" ]]; then
+            echo "No Proof runtime or reviewer result file; the scorecard will show finding counts as not collected."
+            exit 0
+          fi
+          input="${RUNNER_TEMP}/proof-measurements-input.json"
+          if python3 trusted/.proof/measurements.py review-findings "${result}" --output "${input}" \
+              && python3 trusted/.proof/measurements.py package --control ai-security-review --input "${input}" \
+                --outcome "${OUTCOME}" --head-sha "${HEAD_SHA}" --output "${RUNNER_TEMP}/proof-measurements/proof-measurements.json"; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::Finding counts were not packaged; the check result is unaffected."
+          fi
+      - name: Upload self-reported finding counts
+        if: ${{ always() && steps.measurements.outputs.present == 'true' }}
+        # Optional display metadata: an upload failure must not change the check result.
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: proof-measurements-ai-security-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proof-measurements/proof-measurements.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload security findings
+        if: ${{ always() && steps.review.outputs.written == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ai-review-security
+          path: ${{ runner.temp }}/ai-review/security.json
+          if-no-files-found: error
+          retention-days: 14
+
+  repo-standards:
+    name: AI Repo Standards Review
+    if: ${{ (inputs.review-command || vars.AI_REVIEW_COMMAND) != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AI_REVIEW_ROLE: repo-standards
+      AI_REVIEW_COMMAND: ${{ inputs.review-command || vars.AI_REVIEW_COMMAND }}
+      AI_REVIEW_SETUP_COMMAND: ${{ inputs.review-setup-command || vars.AI_REVIEW_SETUP_COMMAND }}
+      AI_REVIEW_WORKING_DIRECTORY: ${{ inputs.review-working-directory || vars.AI_REVIEW_WORKING_DIRECTORY || '.' }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Check out the candidate revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the trusted reviewer from the base revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          fetch-depth: 1
+          persist-credentials: false
+      # Installs dependencies without the provider key, so nothing an installer runs can read it.
+      - name: Prepare repository standards reviewer
+        if: ${{ env.AI_REVIEW_SETUP_COMMAND != '' }}
+        working-directory: trusted
+        shell: bash
+        run: bash -euo pipefail -c "${AI_REVIEW_SETUP_COMMAND}"
+      - name: Run repository standards reviewer
+        id: review
+        working-directory: trusted
+        shell: bash
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
+        run: |
+          set -euo pipefail
+          export AI_REVIEW_RESULT="${RUNNER_TEMP}/ai-review/${AI_REVIEW_ROLE}.json"
+          export AI_REVIEW_TARGET="${GITHUB_WORKSPACE}/candidate/${AI_REVIEW_WORKING_DIRECTORY}"
+          export AI_REVIEW_BASE_SHA="${BASE_SHA}" AI_REVIEW_HEAD_SHA="${HEAD_SHA}"
+          mkdir -p "${RUNNER_TEMP}/ai-review"
+          status=0
+          bash -euo pipefail -c "${AI_REVIEW_COMMAND}" || status=$?
+          if [[ ! -s "${AI_REVIEW_RESULT}" ]]; then
+            echo "::error::The reviewer wrote no result file (exit ${status})." >&2
+            exit $(( status == 0 ? 1 : status ))
+          fi
+          jq -e 'type == "object" and (.findings | type == "array" and all(.[]; type == "object"))' "${AI_REVIEW_RESULT}" > /dev/null
+          echo "written=true" >> "${GITHUB_OUTPUT}"
+          exit "${status}"
+      # Optional, self-reported finding counts for the Proof scorecard: never changes this check's result.
+      - name: Package self-reported finding counts
+        id: measurements
+        if: ${{ always() && (steps.review.outcome == 'success' || steps.review.outcome == 'failure') }}
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.review.outcome }}
+        run: |
+          result="${RUNNER_TEMP}/ai-review/${AI_REVIEW_ROLE}.json"
+          if [[ ! -f trusted/.proof/measurements.py || ! -s "${result}" ]]; then
+            echo "No Proof runtime or reviewer result file; the scorecard will show finding counts as not collected."
+            exit 0
+          fi
+          input="${RUNNER_TEMP}/proof-measurements-input.json"
+          if python3 trusted/.proof/measurements.py review-findings "${result}" --output "${input}" \
+              && python3 trusted/.proof/measurements.py package --control ai-repository-standards-review --input "${input}" \
+                --outcome "${OUTCOME}" --head-sha "${HEAD_SHA}" --output "${RUNNER_TEMP}/proof-measurements/proof-measurements.json"; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::Finding counts were not packaged; the check result is unaffected."
+          fi
+      - name: Upload self-reported finding counts
+        if: ${{ always() && steps.measurements.outputs.present == 'true' }}
+        # Optional display metadata: an upload failure must not change the check result.
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: proof-measurements-ai-repo-standards-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proof-measurements/proof-measurements.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload repository standards findings
+        if: ${{ always() && steps.review.outputs.written == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ai-review-repo-standards
+          path: ${{ runner.temp }}/ai-review/repo-standards.json
+          if-no-files-found: error
+          retention-days: 14
+
+  consolidate:
+    name: AI PR Review Consolidation
+    if: ${{ always() && (inputs.review-command || vars.AI_REVIEW_COMMAND) != '' }}
+    needs: [engineering, qa, security, repo-standards]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download reviewer results
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: ai-review-*
+          path: ai-review
+          merge-multiple: true
+      # Report only: role checks already carry each reviewer's outcome, so this
+      # summary never fails and never adds a second red check for AI judgment.
+      - name: Summarize findings
+        env:
+          ENGINEERING_RESULT: ${{ needs.engineering.result }}
+          QA_RESULT: ${{ needs.qa.result }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+          REPO_STANDARDS_RESULT: ${{ needs.repo-standards.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          results=(ai-review/*.json)
+          {
+            echo "### AI PR Review (advisory-only)"
+            echo
+            echo "| Reviewer | Job result | P0 | P1 | P2 | P3 | Unresolved P0/P1 |"
+            echo "| --- | --- | ---: | ---: | ---: | ---: | ---: |"
+            for pair in "engineering:${ENGINEERING_RESULT}" "qa:${QA_RESULT}" "security:${SECURITY_RESULT}" "repo-standards:${REPO_STANDARDS_RESULT}"; do
+              role="${pair%%:*}" job="${pair#*:}" file="ai-review/${pair%%:*}.json"
+              if [[ -s "${file}" ]]; then
+                jq -r --arg role "${role}" --arg job "${job}" '[.findings[]? | objects] as $f
+                  | "| \($role) | \($job) | \([$f[] | select(.severity == "P0")] | length) | \([$f[] | select(.severity == "P1")] | length) | \([$f[] | select(.severity == "P2")] | length) | \([$f[] | select(.severity == "P3")] | length) | \([$f[] | select((.severity == "P0" or .severity == "P1") and ((.status // "open") != "resolved"))] | length) |"' "${file}"
+              else
+                echo "| ${role} | ${job} | — | — | — | — | no result |"
+              fi
+            done
+            echo
+            echo "Read each reviewer's findings in its job log or the ai-review-* artifacts. AI review is advisory-only."
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if (( ${#results[@]} )); then
+            jq -s 'map(.findings // [] | if type == "array" then map(objects) else [] end) | flatten' "${results[@]}" > ai-review/consolidated-findings.json
+          fi
+      - name: Upload consolidated findings
+        if: ${{ always() && hashFiles('ai-review/consolidated-findings.json') != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ai-review-consolidated
+          path: ai-review/consolidated-findings.json
+          if-no-files-found: error
+          retention-days: 14
