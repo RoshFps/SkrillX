@@ -30,16 +30,35 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           path: .proof-trusted
           persist-credentials: false
-      - name: Check out candidate Proof configuration
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          path: .proof-candidate
-          persist-credentials: false
-          sparse-checkout: |
-            .proof/policy.yaml
-          sparse-checkout-cone-mode: false
+      - name: Fetch candidate Proof configuration
+        # The candidate policy is read as one data file through the contents
+        # API, never as a checked-out tree, so no pull-request code is placed
+        # on this runner. Pull-request head commits, fork heads included, are
+        # readable from the base repository by SHA. Anything but a regular file
+        # (a symlink, a directory, a path through a symlinked .proof) fails.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CANDIDATE_REVISION}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "candidate revision is not a commit SHA" >&2
+            exit 1
+          fi
+          mkdir -p .proof-candidate/.proof
+          metadata="${RUNNER_TEMP}/candidate-policy.json"
+          if ! gh api -H "Accept: application/vnd.github.object+json" \
+            "repos/${GITHUB_REPOSITORY}/contents/.proof/policy.yaml?ref=${CANDIDATE_REVISION}" \
+            > "${metadata}"
+          then
+            echo "candidate Proof input must be a regular non-symlink file: .proof/policy.yaml" >&2
+            exit 1
+          fi
+          if ! jq -e '.type == "file" and .encoding == "base64"' "${metadata}" > /dev/null; then
+            echo "candidate Proof input must be a regular non-symlink file: .proof/policy.yaml" >&2
+            exit 1
+          fi
+          jq -r '.content' "${metadata}" | base64 --decode > .proof-candidate/.proof/policy.yaml
       - name: Validate candidate configuration paths
         run: |
           set -euo pipefail

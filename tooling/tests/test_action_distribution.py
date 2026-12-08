@@ -153,7 +153,7 @@ class ActionDistributionTests(unittest.TestCase):
                 self.assertIn("timeout-minutes:", text)
                 refs = re.findall(r"uses:\s+[^@\s]+@([^\s]+)", text)
                 self.assertTrue(all(re.fullmatch(r"[0-9a-f]{40}", ref) for ref in refs))
-                if "actions/checkout@" in text and filename not in {"change-scope.yml", "pr-metadata.yml"}:
+                if "actions/checkout@" in text and filename not in {"change-scope.yml", "pr-metadata.yml", "proof-scorecard.yml"}:
                     self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", text)
                     self.assertIn("persist-credentials: false", text)
                 if filename == "change-scope.yml":
@@ -273,10 +273,14 @@ class ActionDistributionTests(unittest.TestCase):
                 self.assertIn("actions: read", text)
                 self.assertIn("path: .proof-trusted", text)
                 self.assertIn("ref: ${{ github.event.pull_request.base.sha || github.sha }}", text)
-                self.assertIn("path: .proof-candidate", text)
-                self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", text)
-                self.assertIn("repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}", text)
-                self.assertIn("sparse-checkout:", text)
+                # The candidate policy is fetched as one data file, never checked out.
+                self.assertEqual(text.count("actions/checkout@"), 1)
+                self.assertIn("persist-credentials: false", text)
+                self.assertNotIn("github.event.pull_request.head.repo.full_name", text)
+                self.assertIn("CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}", text)
+                self.assertIn('contents/.proof/policy.yaml?ref=${CANDIDATE_REVISION}', text)
+                self.assertIn('.type == "file"', text)
+                self.assertIn("> .proof-candidate/.proof/policy.yaml", text)
                 self.assertIn("python3 .proof-trusted/.proof/github_evidence.py", text)
                 self.assertIn("python3 .proof-trusted/.proof/scorecard.py", text)
                 self.assertNotIn("python3 .proof-candidate/", text)
