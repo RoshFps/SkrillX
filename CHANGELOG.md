@@ -8,6 +8,14 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
+
+- Handle fork pull request metadata and producer workflows more safely.
+- Reject invalid skill names and symlinked destinations, install without `rsync`,
+  and restore the original skill if a replacement fails.
+- Add optional defensive quality checks.
+- Isolate coverage Git processes in tests, and page through PR reviews in the demo.
+
 ## [2.2.0] - 2026-10-17
 
 ### SkrillX
@@ -32,6 +40,9 @@ or evidence contracts require a major release and migration guidance.
 - Preserve consumer edits across successive ordinary toolkit upgrades, including
   installations first adopted without a lock. Unresolved conflicts keep their
   offered canonical hash baseline; each update receives a unique rollback backup.
+- Reject `install-skills.sh --skill` names that are not a single directory name
+  (empty, `.`, `..`, or containing `/`) before anything is written, so a
+  mistyped name cannot point `--replace-existing` outside the skills directory.
 - Recognize Python development dependency groups during command discovery and
   require unittest imports before proposing unittest from test files.
 - Resolve SARIF tool components by GUID when no index is supplied, so extension
@@ -99,6 +110,10 @@ or evidence contracts require a major release and migration guidance.
   `gc.auto`, and `gc.autoDetach` off through git's environment configuration,
   so background git maintenance started by a test's commits can no longer race
   the removal of its temporary repository.
+
+- `tooling/install-skills.sh` no longer requires `rsync`: `--list` and
+  `--dry-run` never needed it, and installs fall back to `cp` and `find` with
+  the same install, merge, and replace results when it is missing.
 
 - Activate `dependency-vulnerability` (Snyk Open Source) as advisory in this
   repository's `.proof/policy.yaml`. The Snyk workflow already ran and
