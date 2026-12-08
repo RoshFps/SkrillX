@@ -88,7 +88,10 @@ jobs:
             fi
           done
       - name: Check out the pull request head as data
-        if: ${{ env.WITHHELD == '' }}
+        # Same condition as WITHHELD, written on the step so the fork boundary
+        # is visible where the head is checked out: only same-repository pull
+        # requests, whose authors already hold write access, are read here.
+        if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
