@@ -22,6 +22,9 @@ or evidence contracts require a major release and migration guidance.
 - Move Dependabot Verification and Secret Scan off `pull_request_target`; no
   Proof workflow uses it any more. Update the provider, Proof and quickstart
   documentation to describe the `workflow_run` path.
+- Bump scanner action pins in the installed workflows, the shipped templates
+  and the demo: `github/codeql-action` v4.39.5, `SonarSource/sonarqube-scan-action`
+  v8.5.1, `actions/dependency-review-action` v5.0.1.
 
 Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
 
