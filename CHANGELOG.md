@@ -8,6 +8,14 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
+
+- Handle fork pull request metadata and producer workflows more safely.
+- Reject invalid skill names and symlinked destinations, install without `rsync`,
+  and restore the original skill if a replacement fails.
+- Add optional defensive quality checks.
+- Isolate coverage Git processes in tests, and page through PR reviews in the demo.
+
 ## [2.2.0] - 2026-10-17
 
 ### SkrillX
