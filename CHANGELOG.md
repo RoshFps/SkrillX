@@ -8,6 +8,10 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+- Bump scanner action pins in the installed workflows, the shipped templates
+  and the demo: `github/codeql-action` v4.39.5, `SonarSource/sonarqube-scan-action`
+  v8.5.1, `actions/dependency-review-action` v5.0.1.
+
 Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
 
 - Handle fork pull request metadata and producer workflows more safely.
