@@ -295,15 +295,20 @@ def gitleaks_result(
                 [*mount, "--entrypoint", "git", GITLEAKS_IMAGE,
                  "rev-parse", "--is-shallow-repository", "HEAD^{commit}"], target,
             )
-            if mount_code != 0 or mount_output.strip().splitlines() != ["false", head.strip()]:
-                return producer_result(
-                    producer, "not_run",
-                    reason="Docker must mount complete Git history at the exact host HEAD; mounted history is missing or mismatched.",
+            if mount_code == 0 and mount_output.strip().splitlines() == ["false", head.strip()]:
+                command = [*mount, GITLEAKS_IMAGE, "git", "--redact", "--no-banner", "."]
+                scan_code, scan_output = runner(command, target)
+                return gitleaks_record(producer, command, scan_code, scan_output)
+            # Fall through to a host Gitleaks, reporting the real Docker problem if none.
+            if mount_code != 0:
+                docker_reason = f"Docker could not run the Gitleaks image (exit {mount_code}): {bounded(mount_output)}"
+            else:
+                docker_reason = (
+                    "Docker must mount complete Git history at the exact host HEAD; "
+                    "mounted history is missing or mismatched."
                 )
-            command = [*mount, GITLEAKS_IMAGE, "git", "--redact", "--no-banner", "."]
-            scan_code, scan_output = runner(command, target)
-            return gitleaks_record(producer, command, scan_code, scan_output)
-        docker_reason = bounded(output)
+        else:
+            docker_reason = bounded(output)
     else:
         docker_reason = "Docker is not installed."
     if which("gitleaks"):
@@ -315,7 +320,7 @@ def gitleaks_result(
         return producer_result(
             producer,
             "not_run",
-            reason=f"Host Gitleaks version must be exactly {GITLEAKS_VERSION}; observed {actual!r}.",
+            reason=f"Host Gitleaks version must be exactly {GITLEAKS_VERSION}; observed {actual!r}. {docker_reason}",
         )
     return producer_result(
         producer,

@@ -75,6 +75,9 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(len(groups["unverified"]), 5)
         self.assertEqual([row["id"] for row in groups["not_activated"]], ["runtime-soak"])
         self.assertIn("fix-security-finding", report.next_action(card["controls"][1]))
+        self.assertIn("skrillx skills install --skill fix-security-finding --skill security-audit-lite",
+                      report.next_action(card["controls"][1]))
+        self.assertNotIn("--skill qa ", report.next_action({"id": "functional-qa", "authoritative_evidence_status": "failed"}))
         self.assertIn("Investigate the Provider result", report.next_action(card["controls"][2]))
         self.assertIn("could not complete: timed out", report.next_action(card["controls"][3]))
         self.assertIn("Configure the command", report.next_action(card["controls"][4]))

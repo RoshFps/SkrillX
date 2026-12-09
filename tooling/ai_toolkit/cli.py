@@ -788,6 +788,20 @@ def install_and_record(target: Path, names: list[str], destinations: dict[str, P
     return results
 
 
+def requested_clients(target: Path, value: str | None) -> list[str]:
+    """Clients named on the command line, else the ones toolkit.toml records, else codex.
+
+    Without this, `skills install` in a Claude Code repository wrote to
+    .agents/skills and added codex to the configuration.
+    """
+    if value:
+        return [item.strip() for item in value.split(",") if item.strip()]
+    configuration = config.read_configuration(target)
+    if configuration is not None and configuration["agents"]["clients"]:
+        return list(configuration["agents"]["clients"])
+    return ["codex"]
+
+
 def clients_for_adoption(target: Path, clients: list[str], component: str) -> list[str]:
     """Every configured client takes part in the install that first activates a component.
 
@@ -862,11 +876,11 @@ def cmd_skills(args: argparse.Namespace) -> int:
         info = {"name": name, "description": skills.skill_description(name), "starter": name in skills.STARTER_SKILLS, "files": files}
         lines = [name + ("  (starter)" if info["starter"] else ""), "", wrap(info["description"], 78, ""), "",
                  f"Files ({len(files)}):", *(f"  {item}" for item in files), "",
-                 f"Install: skrillx skills install --skill {name} --client codex"]
+                 f"Install: skrillx skills install --skill {name}"]
         _emit(info, args.json, "\n".join(lines))
         return 0
     requested = skills.resolve_skills(args.skill or ["starter"])
-    clients = [item.strip() for item in args.client.split(",") if item.strip()]
+    clients = requested_clients(target, args.client)
     for client in clients:
         if client not in config.CLIENTS:
             raise ToolkitError(f"unknown agent client: {client}")
@@ -924,7 +938,7 @@ def cmd_qa(args: argparse.Namespace) -> int:
             lines.append("  Next: ask your agent to run the `qa` skill, or open a PR to run the QA workflow.")
         _emit(payload, args.json, "\n".join(lines))
         return 0
-    clients = [item.strip() for item in args.client.split(",") if item.strip()]
+    clients = requested_clients(target, args.client)
     for client in clients:
         if client not in config.CLIENTS:
             raise ToolkitError(f"unknown agent client: {client}")
@@ -1195,7 +1209,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("query", nargs="*", help="search words (search) or a skill name (show)")
     sub.add_argument("-l", "--long", action="store_true", help="list with descriptions even when output is piped")
     sub.add_argument("--skill", action="append", help="skill name, 'starter', or 'all' (repeatable)")
-    sub.add_argument("--client", default="codex", help="comma-separated: codex,claude-code")
+    sub.add_argument("--client", help="comma-separated: codex,claude-code (default: the clients in toolkit.toml, else codex)")
     sub.add_argument("--user", action="store_true", help="install into the client's user directory instead of the project")
     sub.add_argument("--existing", choices=("skip", "merge", "replace"), default="skip")
     sub.add_argument("--dry-run", action="store_true")
@@ -1204,7 +1218,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = subparsers.add_parser("qa", help="QA status, or install the qa-bootstrap skill")
     common(sub)
     sub.add_argument("action", nargs="?", choices=("status", "bootstrap"), default="status")
-    sub.add_argument("--client", default="codex")
+    sub.add_argument("--client", help="comma-separated (default: the clients in toolkit.toml, else codex)")
     sub.add_argument("--dry-run", action="store_true")
     sub.set_defaults(func=cmd_qa)
 

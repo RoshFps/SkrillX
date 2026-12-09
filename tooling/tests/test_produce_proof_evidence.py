@@ -308,12 +308,34 @@ class ToolProducerTests(unittest.TestCase):
                     (0, "false"), (0, "28"), (0, "a" * 40), mount_result,
                 ])
                 result = MODULE.gitleaks_result(
-                    Path("/repo"), runner=runner, which=lambda name: f"/usr/bin/{name}",
+                    Path("/repo"), runner=runner,
+                    which=lambda name: "/usr/bin/docker" if name == "docker" else None,
                 )
                 self.assertEqual(result["status"], "not_run")
-                self.assertIn("mounted history", result["reason"])
+                expected = "could not run the Gitleaks image" if mount_result[0] else "mounted history"
+                self.assertIn(expected, result["reason"])
                 self.assertEqual(runner.call_count, 4)
                 self.assertIn("--entrypoint", runner.call_args.args[0])
+
+    def test_gitleaks_falls_back_to_exact_host_binary_when_docker_image_fails(self) -> None:
+        runner = mock.Mock(side_effect=[
+            (0, "false"), (0, "28"), (0, "a" * 40),
+            (125, "docker: failed to pull image: Forbidden"),
+            (0, MODULE.GITLEAKS_VERSION), (0, "3 commits scanned. no leaks found"),
+        ])
+        result = MODULE.gitleaks_result(Path("/repo"), runner=runner, which=lambda name: f"/usr/bin/{name}")
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(runner.call_args.args[0], ["gitleaks", "git", "--redact", "--no-banner", "."])
+
+    def test_gitleaks_reports_docker_failure_when_host_version_differs(self) -> None:
+        runner = mock.Mock(side_effect=[
+            (0, "false"), (0, "28"), (0, "a" * 40),
+            (125, "docker: failed to pull image: Forbidden"), (0, "8.0.0"),
+        ])
+        result = MODULE.gitleaks_result(Path("/repo"), runner=runner, which=lambda name: f"/usr/bin/{name}")
+        self.assertEqual(result["status"], "not_run")
+        self.assertIn("must be exactly", result["reason"])
+        self.assertIn("failed to pull image", result["reason"])
 
     def test_gitleaks_docker_rejects_missing_host_head(self) -> None:
         for host_result in ((128, "missing HEAD"), (0, "")):
