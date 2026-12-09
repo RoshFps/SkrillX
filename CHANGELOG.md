@@ -16,6 +16,20 @@ Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
 - Add optional defensive quality checks.
 - Isolate coverage Git processes in tests, and page through PR reviews in the demo.
 
+Fixes found by running SkrillX on other repositories:
+
+- The documentation validator skips Git-ignored files, so `node_modules/` and
+  `.venv/` documents no longer fail `skrillx check`.
+- `skrillx discover` no longer claims an existing Gitleaks or Semgrep scan "will not
+  be duplicated"; it explains that Proof needs its own workflow for evidence.
+- Gitleaks falls back to an exact host binary when the Docker image cannot run,
+  and reports the real Docker error instead of "mounted history is missing".
+- A failed check that recommends skills also prints the command to install them.
+- `skrillx skills install` and `skrillx qa bootstrap` default to the agent clients
+  recorded in `toolkit.toml` (Codex only when none are recorded).
+- `skrillx discover` proposes lint, build, and test commands from an existing
+  workflow's `run:` steps when no Python or Node project is detected.
+
 ## [2.2.0] - 2026-10-17
 
 ### SkrillX
