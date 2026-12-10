@@ -25,6 +25,8 @@ RUNTIME_MARKER = "# Proof installer-owned runtime."
 
 CORE_WORKFLOWS = {
     "proof-scorecard.yml": ROOT / "workflows" / "proof-scorecard.yml",
+    "proof-pr-trigger.yml": ROOT / "workflows" / "proof-pr-trigger.yml",
+    "proof-resolve-pull-request.yml": ROOT / "workflows" / "proof-resolve-pull-request.yml",
     "change-scope.yml": ROOT / "workflows" / "change-scope.yml",
     "pr-metadata.yml": ROOT / "workflows" / "pr-metadata.yml",
     "repository-validation.yml": ROOT / "workflows" / "repository-validation.yml",

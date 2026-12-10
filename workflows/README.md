@@ -40,6 +40,8 @@ publishing.
 
 | Installed file | Workflow / check names | Activation |
 | --- | --- | --- |
+| `proof-pr-trigger.yml` | `Proof PR Trigger` | Pull-request entry point: no permissions, no secrets, no checkout; the Proof workflows below run from the default branch when it completes |
+| `proof-resolve-pull-request.yml` | `Resolve pull request` (reusable) | Looks the triggering pull request up from the API and confirms its head is still the exact triggering commit |
 | `proof-scorecard.yml` | `Proof Scorecard` | Always for supported PR events and manual dispatch |
 | `repository-validation.yml` | `Validate / repository`, `Validate / docs`, `Validate / ground truth` | Installed validators and repository configuration |
 | `change-scope.yml` | `PR Change Scope` | **PR Size / Files & LOC** workflow: measured/limit tables, counted/excluded totals; neutral while advisory, failing when enforced |
@@ -195,7 +197,15 @@ provider workflows in parallel
         -. optional trusted reconciliation .-> bounded Pages badge/report
 ```
 
-`proof-scorecard.yml` runs as trusted `pull_request_target` code. It checks
+GitHub blocks `pull_request_target` in public repositories by default, so the
+Proof workflows no longer use it. `proof-pr-trigger.yml` is a `pull_request`
+workflow with no permissions, secrets or checkout. `proof-scorecard.yml`,
+`pr-metadata.yml` and `change-scope.yml` start from `workflow_run` when it
+completes, which always runs their default-branch files, and resolve the pull
+request through `proof-resolve-pull-request.yml` from fields GitHub sets on the
+triggering run, never from anything that run produced.
+
+`proof-scorecard.yml` runs as trusted default-branch `workflow_run` code. It checks
 out executable runtime only from the trusted workflow revision, reads the exact
 PR-head `.proof/policy.yaml` as Git object data through
 `.proof/fetch_pr_metadata.py` (no checkout of the candidate tree, so no

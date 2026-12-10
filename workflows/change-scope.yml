@@ -1,29 +1,45 @@
 # Proof installer-owned workflow.
 name: PR Size / Files & LOC
 
+# Runs from the default branch after "Proof PR Trigger" completes, instead of
+# on pull_request_target, which GitHub blocks in public repositories. The pull
+# request is looked up again from the API; candidate objects are fetched as
+# data and never checked out or executed.
 on:
-  pull_request_target:
-    types: [opened, edited, synchronize, reopened]
+  workflow_run:
+    workflows: [Proof PR Trigger]
+    types: [completed]
   workflow_dispatch:
 
 concurrency:
-  group: change-scope-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+  group: change-scope-${{ github.repository }}-${{ github.event.workflow_run && format('{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) || github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-  actions: write
-  checks: write
+permissions: {}
 
 jobs:
+  resolve:
+    name: Resolve pull request
+    if: ${{ github.event_name == 'workflow_run' }}
+    permissions:
+      pull-requests: read
+    uses: ./.github/workflows/proof-resolve-pull-request.yml
+
   scope:
     name: Files & LOC report
+    needs: resolve
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.resolve.outputs.current == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+      checks: write
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-      BASE_REF: ${{ github.event.pull_request.base.ref && format('refs/heads/{0}', github.event.pull_request.base.ref) || github.ref }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_NUMBER: ${{ needs.resolve.outputs.number || '' }}
+      BASE_SHA: ${{ needs.resolve.outputs.base_sha || github.sha }}
+      BASE_REF: ${{ needs.resolve.outputs.base_ref || github.ref }}
+      HEAD_SHA: ${{ needs.resolve.outputs.head_sha || github.sha }}
     steps:
       - name: Check out trusted workflow runtime
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -39,9 +55,6 @@ jobs:
       - name: Fetch candidate metadata without checkout
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
         run: |
           python3 trusted/.proof/fetch_pr_metadata.py \
             --repository-root candidate
