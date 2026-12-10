@@ -223,6 +223,11 @@ python3 /path/to/SkrillX/tooling/install.py --target /path/to/repo --profile git
 | Dependency remediation | GitHub Dependabot / `Dependabot Verification` | Enable vulnerability alerts and automated security fixes; optional settings token below. |
 | Release attestation helper | GitHub Artifact Attestations / `Artifact Provenance` | Supply a release artifact path and any build command; this is not yet Proof scorecard evidence. |
 
+CodeQL's clear-text storage query matches on variable names such as `secret`,
+`token` or `password`, so a test fixture that only writes secret *names* can
+raise a CWE-312 alert. Name such fixtures for what they hold (for example
+`declared_names`) rather than suppressing the alert.
+
 ### GitHub variables and token
 
 | Name | Kind | Used by |
