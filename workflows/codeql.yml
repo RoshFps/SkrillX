@@ -30,6 +30,13 @@ jobs:
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ vars.PROOF_CODEQL_LANGUAGES }}
+          # The Semgrep rule tests keep deliberately unsafe samples (TLS verification
+          # turned off) so the TLS rules can prove they fire; they are never executed.
+          config: |
+            paths-ignore:
+              - .proof/semgrep-tests/fixtures
+              - security/semgrep/tests/fixtures
+              - examples/python-demo/.proof/semgrep-tests/fixtures
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         id: analyze
         with:

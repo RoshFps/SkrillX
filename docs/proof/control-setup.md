@@ -228,6 +228,13 @@ CodeQL's clear-text storage query matches on variable names such as `secret`,
 raise a CWE-312 alert. Name such fixtures for what they hold (for example
 `declared_names`) rather than suppressing the alert.
 
+The Semgrep rule tests under `.proof/semgrep-tests/fixtures` deliberately
+disable TLS certificate verification (`verify=False`,
+`rejectUnauthorized: false`) so the TLS rules can prove they fire. CodeQL
+would report those samples as CWE-295/CWE-297, so the CodeQL workflow lists
+the fixture directories under `paths-ignore`. Code outside those directories
+is still analyzed; never add application paths to that list.
+
 ### GitHub variables and token
 
 | Name | Kind | Used by |
