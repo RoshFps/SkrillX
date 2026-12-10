@@ -324,10 +324,11 @@ class DoctorTests(unittest.TestCase):
     def test_invalid_secret_metadata_is_action_needed_not_a_traceback(self):
         path = self.target / ".proof/providers.yaml"
         original = json.loads(path.read_text())
-        for secrets in (None, "TOKEN", [None], [{"name": "TOKEN"}], [""], ["unsafe\nname"]):
-            with self.subTest(secrets=secrets):
+        # Each case is malformed metadata naming a CI variable; none holds a credential value.
+        for declared_names in (None, "TOKEN", [None], [{"name": "TOKEN"}], [""], ["unsafe\nname"]):
+            with self.subTest(declared_names=declared_names):
                 providers = json.loads(json.dumps(original))
-                providers["providers"]["repository-build"]["secrets"] = secrets
+                providers["providers"]["repository-build"]["secrets"] = declared_names
                 path.write_text(json.dumps(providers))
                 with patch.object(self.module, "probe", side_effect=self.github_probe()):
                     report = self.report(github="owner/repo")
