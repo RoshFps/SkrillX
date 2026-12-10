@@ -1,15 +1,20 @@
 # Proof installer-owned workflow.
 name: Proof Scorecard
 
+# Pull-request runs start from workflow_run after "Proof PR Trigger" completes,
+# instead of pull_request_target, which GitHub blocks in public repositories.
+# workflow_run always runs this file and the Proof runtime from the default
+# branch, and the pull request is looked up again from the API.
 on:
-  pull_request_target:
-    types: [opened, edited, synchronize, reopened]
+  workflow_run:
+    workflows: [Proof PR Trigger]
+    types: [completed]
   pull_request_review:
     types: [submitted, dismissed]
   workflow_dispatch:
 
 concurrency:
-  group: proof-scorecard-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+  group: proof-scorecard-${{ github.repository }}-${{ github.event.pull_request.number || (github.event.workflow_run && format('{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -19,10 +24,24 @@ permissions:
   pull-requests: read
 
 jobs:
+  resolve:
+    name: Resolve pull request
+    if: ${{ github.event_name == 'workflow_run' }}
+    permissions:
+      pull-requests: read
+    uses: ./.github/workflows/proof-resolve-pull-request.yml
+
   scorecard:
     name: Proof Scorecard
+    needs: resolve
+    if: ${{ !cancelled() && (github.event_name != 'workflow_run' || needs.resolve.outputs.current == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      PR_NUMBER: ${{ needs.resolve.outputs.number || github.event.pull_request.number || '' }}
+      BASE_SHA: ${{ needs.resolve.outputs.base_sha || github.event.pull_request.base.sha || github.sha }}
+      BASE_REF: ${{ needs.resolve.outputs.base_ref || (github.event.pull_request.base.ref && format('refs/heads/{0}', github.event.pull_request.base.ref)) || github.ref }}
+      HEAD_SHA: ${{ needs.resolve.outputs.head_sha || github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Check out trusted Proof runtime
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -37,9 +56,6 @@ jobs:
       - name: Fetch candidate metadata without checkout
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
         run: |
           python3 .proof-trusted/.proof/fetch_pr_metadata.py \
             --repository-root .proof-candidate-git \
@@ -73,7 +89,7 @@ jobs:
             --list \
             > /dev/null
       - name: Write trusted source binding
-        if: ${{ github.event.pull_request != null }}
+        if: ${{ env.PR_NUMBER != '' }}
         env:
           SOURCE_RUN_ID: ${{ github.run_id }}
           SOURCE_RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -86,33 +102,30 @@ jobs:
           import re
           from pathlib import Path
 
-          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-          pull_request = event.get("pull_request")
-          if not isinstance(pull_request, dict):
-              raise SystemExit("trusted source binding requires a pull-request event payload")
-          head = pull_request.get("head")
-          base = pull_request.get("base")
-          if not isinstance(head, dict) or not isinstance(base, dict):
-              raise SystemExit("pull-request head and base records are required")
-          base_repository = base.get("repo")
-          if not isinstance(base_repository, dict):
-              raise SystemExit("pull-request base repository is required")
-          head_sha = head.get("sha")
-          base_sha = base.get("sha")
-          if not isinstance(head_sha, str) or re.fullmatch(r"[0-9a-f]{40}", head_sha) is None:
+          # The pull request comes from the API lookup (workflow_run) or the
+          # review event payload; both reach this step as job environment.
+          head_sha = os.environ["HEAD_SHA"]
+          base_sha = os.environ["BASE_SHA"]
+          base_ref = os.environ["BASE_REF"]
+          if re.fullmatch(r"[0-9a-f]{40}", head_sha) is None:
               raise SystemExit("pull-request head SHA is invalid")
-          if not isinstance(base_sha, str) or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
+          if re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
               raise SystemExit("pull-request base SHA is invalid")
+          if not base_ref.startswith("refs/heads/"):
+              raise SystemExit("pull-request base ref is invalid")
+          number = os.environ["PR_NUMBER"]
+          if re.fullmatch(r"[1-9][0-9]*", number) is None:
+              raise SystemExit("pull-request number is invalid")
           source = {
               "version": 1,
               "run_id": int(os.environ["SOURCE_RUN_ID"]),
               "run_attempt": int(os.environ["SOURCE_RUN_ATTEMPT"]),
               "event": os.environ["GITHUB_EVENT_NAME"],
               "repository": os.environ["GITHUB_REPOSITORY"],
-              "pull_request_number": pull_request.get("number"),
+              "pull_request_number": int(number),
               "head_sha": head_sha,
-              "base_repository": base_repository.get("full_name"),
-              "base_branch": base.get("ref"),
+              "base_repository": os.environ["GITHUB_REPOSITORY"],
+              "base_branch": base_ref.removeprefix("refs/heads/"),
               "base_sha": base_sha,
           }
           if type(source["pull_request_number"]) is not int or source["pull_request_number"] <= 0:
@@ -125,11 +138,11 @@ jobs:
       - name: Collect selected provider checks
         env:
           GH_TOKEN: ${{ github.token }}
-          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
-          TRUSTED_BASE_REVISION: ${{ github.event.pull_request.base.sha || github.sha }}
-          TRUSTED_WORKFLOW_REF: ${{ github.event.pull_request.base.ref && format('refs/heads/{0}', github.event.pull_request.base.ref) || github.ref }}
-          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number || '' }}
         run: |
+          REVISION="${HEAD_SHA}"
+          TRUSTED_BASE_REVISION="${BASE_SHA}"
+          TRUSTED_WORKFLOW_REF="${BASE_REF}"
+          PULL_REQUEST_NUMBER="${PR_NUMBER}"
           set -euo pipefail
           mkdir -p .artifacts/proof
           PROOF_TIMESTAMP="$(date -u +%Y%m%d-%H%M%SZ)"
@@ -155,7 +168,9 @@ jobs:
             --wait-seconds 1800
           cp "${EVIDENCE_JSON}" .artifacts/proof/evidence.json
       - name: Evaluate pull-request metadata
-        if: ${{ github.event.pull_request != null }}
+        if: ${{ env.PR_NUMBER != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # PR title and body live on the pull-request subject, which a commit
@@ -169,9 +184,16 @@ jobs:
           config=.proof-trusted/.proof/pr-metadata.yaml
           evidence=.artifacts/proof/pr-metadata-evidence.json
           revision=""
-          if [ -f "${validator}" ] && [ -f "${config}" ] && \
+          # Score the title and body as the API reports them now, for the
+          # exact head this run scores; workflow_run carries no PR payload.
+          event_file="${RUNNER_TEMP}/pull-request-event.json"
+          if gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+              | jq --arg repo "${GITHUB_REPOSITORY}" '{repository: {full_name: $repo}, pull_request: .}' \
+              > "${event_file}" \
+            && jq -e --arg sha "${HEAD_SHA}" '.pull_request.head.sha == $sha' "${event_file}" > /dev/null \
+            && [ -f "${validator}" ] && [ -f "${config}" ] && \
             revision="$(python3 "${validator}" \
-              --event "${GITHUB_EVENT_PATH}" \
+              --event "${event_file}" \
               --config "${config}" \
               --output "${evidence}")"
           then
@@ -183,10 +205,9 @@ jobs:
           fi
           echo "PROOF_PULL_REQUEST_REVISION=${revision}" >> "${GITHUB_ENV}"
       - name: Render scorecard
-        env:
-          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          REVISION="${HEAD_SHA}"
           pull_request_args=()
           if [ -n "${PROOF_PULL_REQUEST_REVISION:-}" ]; then
             pull_request_args+=(--pull-request-revision "${PROOF_PULL_REQUEST_REVISION}")

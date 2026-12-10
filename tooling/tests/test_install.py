@@ -16,6 +16,8 @@ assert SPEC and SPEC.loader
 SPEC.loader.exec_module(MODULE)
 
 CORE_WORKFLOWS = {
+    "proof-pr-trigger.yml",
+    "proof-resolve-pull-request.yml",
     "proof-scorecard.yml",
     "change-scope.yml",
     "repository-validation.yml",

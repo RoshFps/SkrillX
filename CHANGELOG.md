@@ -8,6 +8,14 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+- Move Proof Scorecard, PR Metadata and PR Change Scope off `pull_request_target`,
+  which GitHub now blocks in public repositories by default. A new
+  `Proof PR Trigger` workflow (`pull_request`, no permissions, no secrets, no
+  checkout) starts them through `workflow_run`, which always runs the
+  default-branch files; the shared `proof-resolve-pull-request.yml` job looks
+  the pull request up from the API and confirms its head. The evidence
+  collector, provider binding and badge reconciler accept `workflow_run` runs.
+
 Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
 
 - Handle fork pull request metadata and producer workflows more safely.
