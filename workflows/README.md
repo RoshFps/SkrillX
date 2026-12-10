@@ -127,6 +127,11 @@ use a platform token for Semgrep or the separately licensed Gitleaks Action.
 | `dependabot-verification.yml` | `Dependabot Verification` | Optional `SECURITY_SETTINGS_TOKEN` and enabled platform settings |
 | `artifact-provenance.yml` | `Artifact Provenance` | Release/dispatch attestation only; not PR or scorecard evidence |
 
+`codeql.yml` passes CodeQL a `paths-ignore` list for the Semgrep rule test
+fixtures (`.proof/semgrep-tests/fixtures`, `security/semgrep/tests/fixtures`
+and the demo's copy). Those files disable TLS certificate verification on
+purpose so the TLS rules can prove they fire; every other path is analyzed.
+
 ### Optional reporting workflow
 
 | Installed file | Workflow | Activation |
