@@ -8,6 +8,13 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+- Move Proof Scorecard, PR Metadata and PR Change Scope off `pull_request_target`,
+  which GitHub now blocks in public repositories by default. A new
+  `Proof PR Trigger` workflow (`pull_request`, no permissions, no secrets, no
+  checkout) starts them through `workflow_run`, which always runs the
+  default-branch files; the shared `proof-resolve-pull-request.yml` job looks
+  the pull request up from the API and confirms its head. The evidence
+  collector, provider binding and badge reconciler accept `workflow_run` runs.
 - Bump scanner action pins in the installed workflows, the shipped templates
   and the demo: `github/codeql-action` v4.39.5, `SonarSource/sonarqube-scan-action`
   v8.5.1, `actions/dependency-review-action` v5.0.1.

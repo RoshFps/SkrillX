@@ -220,20 +220,39 @@ class InstalledScorecardWorkflowTests(unittest.TestCase):
                 encoding="utf-8",
             )
             workflow = (trusted_checkout / ".github/workflows/proof-scorecard.yml").read_text(encoding="utf-8")
-            self.assertIn("types: [opened, edited, synchronize, reopened]", workflow)
+            self.assertIn("workflows: [Proof PR Trigger]", workflow)
+            trigger = (trusted_checkout / ".github/workflows/proof-pr-trigger.yml").read_text(encoding="utf-8")
+            self.assertIn("types: [opened, edited, synchronize, reopened]", trigger)
             self.assertNotIn("github.event.pull_request.title", workflow)
             self.assertNotIn("github.event.pull_request.body", workflow)
             step = workflow_step_script(workflow, "Evaluate pull-request metadata")
 
             def run_step(event: dict) -> dict[str, str]:
+                # workflow_run carries no PR payload: the step reads the pull
+                # request from the API, stubbed here by a fake gh executable.
                 (target / ".artifacts/proof").mkdir(parents=True, exist_ok=True)
-                event_path = target / "event.json"
+                pull_request_path = target / "pull-request.json"
                 env_path = target / "github.env"
-                event_path.write_text(json.dumps(event), encoding="utf-8")
+                runner_temp = target / "runner-temp"
+                runner_temp.mkdir(exist_ok=True)
+                fake_bin = target / "bin"
+                fake_bin.mkdir(exist_ok=True)
+                fake_gh = fake_bin / "gh"
+                fake_gh.write_text(f"#!/bin/sh\ncat '{pull_request_path}'\n", encoding="utf-8")
+                fake_gh.chmod(0o755)
+                pull_request_path.write_text(json.dumps(event["pull_request"]), encoding="utf-8")
                 env_path.write_text("", encoding="utf-8")
                 subprocess.run(
                     ["bash", "-c", step], cwd=target, check=True, text=True, capture_output=True,
-                    env={**os.environ, "GITHUB_EVENT_PATH": str(event_path), "GITHUB_ENV": str(env_path)},
+                    env={
+                        **os.environ,
+                        "PATH": f"{fake_bin}:{os.environ['PATH']}",
+                        "GITHUB_ENV": str(env_path),
+                        "GITHUB_REPOSITORY": event["repository"]["full_name"],
+                        "RUNNER_TEMP": str(runner_temp),
+                        "PR_NUMBER": "7",
+                        "HEAD_SHA": "b" * 40,
+                    },
                 )
                 return dict(line.split("=", 1) for line in env_path.read_text().splitlines())
 
