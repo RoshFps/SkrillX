@@ -51,7 +51,98 @@ def scorecard(
     }
 
 
+# Labels for lifecycle and Trivy providers ship before their catalog entries.
+PENDING_CATALOG_PROVIDERS = {
+    "trivy-repository-vulnerabilities", "trivy-repository-iac", "github-codeql-default-setup",
+    "trivy-iac-config", "trivy-container-image", "trivy-artifact-sbom", "trivy-artifact-sbom-scan",
+    "repository-deployment-policy", "zap-baseline-local", "repository-runtime-assurance",
+}
+
+
 class RendererTests(unittest.TestCase):
+    def test_overview_links_follow_this_project(self) -> None:
+        repository = 'RoshFps/SkrillX'
+        run_url = f'https://github.com/{repository}/actions/runs/12345/attempts/2'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            metadata = self.render(self.write_source(root), root / 'published',
+                                   repository=repository, run_url=run_url)
+            page = (root / 'published/index.html').read_text()
+            published = json.loads((root / 'published/scorecard.json').read_text())
+        self.assertEqual(metadata['repository'], repository)
+        self.assertEqual((published['passed'], published['total']), (14, 14))
+        self.assertIn(run_url, page)
+        self.assertIn('<span class="brand-name">SkrillX</span>', page)
+        self.assertIn(f'https://github.com/{repository}#start-here', page)
+        self.assertIn(f'https://github.com/{repository}/tree/main/skills', page)
+        self.assertNotIn('checkpoint-gallery"', page)
+
+    def test_independent_iac_stays_in_pr_scope_without_lifecycle_setup(self) -> None:
+        card = scorecard(status="ORANGE", enforced=(0, 0), advisory=(0, 1))
+        provider = {"id": "trivy-repository-iac", "display_name": "Trivy Repository IaC"}
+        card["controls"] = [{"id": "iac-misconfiguration", "effective_mode": "advisory", "evidence_status": "no_result",
+                             "configured_provider": provider, "authoritative_provider": provider,
+                             "authoritative_result": {"status": "not_run", "reason": "not yet reported"}}]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self.render(self.write_source(root, card), root / "site")
+            row = next(item for item in result["controls"] if item["id"] == "iac-misconfiguration")
+            self.assertEqual(row["evaluation_scope"], "pull-request")
+            self.assertEqual(row["provider"], "Trivy Repository IaC")
+            self.assertNotIn("manual Proof Lifecycle", MODULE._unverified_note(row))
+            attention = MODULE._attention_html(result["controls"], result["result_breakdown"])
+            self.assertIn("Pull-request checks", attention)
+            self.assertNotIn("manual-attention", attention)
+            article = (root / "site/index.html").read_text().split('id="check-iac-misconfiguration"', 1)[1].split("</article>", 1)[0]
+            self.assertNotIn("Manual lifecycle check", article)
+
+    def test_lifecycle_labels_require_bound_collector_context(self) -> None:
+        card = scorecard()
+        subject = {"type": "artifact", "revision": "sha256:" + "c" * 64}
+        environment = {"type": "environment", "revision": "sha256:" + "d" * 64}
+        card["companion_subjects"] = [subject, environment]
+        row = {"id": "artifact-sbom", "effective_mode": "advisory", "evidence_status": "passed",
+               "authoritative_provider": {"id": "trivy-artifact-sbom"},
+               "evidence_subject": "artifact", "evidence_revision": subject["revision"]}
+        card["controls"] = [row]
+        card["enforced"] = {"passed": 0, "total": 0}
+        card["advisory"] = {"passed": 1, "total": 1}
+        row["authoritative_result"] = {"status": "passed"}
+        with self.assertRaises(ValueError):
+            MODULE._lifecycle_context(card, "owner/repo")
+        card["lifecycle_verification"] = {
+            "version": 1, "scope": "verification", "provenance_verified": True,
+            "subjects": {"artifact": subject, "environment": environment},
+            "context": {"repository": "owner/repo", "pull_request_number": 1, "head_sha": REVISION,
+                        "base_sha": "b" * 40, "run_id": 123, "run_attempt": 1, "workflow_sha": "e" * 40,
+                        "artifact_kind": "verification-fixture", "environment_scope": "verification"}}
+        self.assertEqual(MODULE._lifecycle_context(card, "owner/repo"), {"artifact-sbom": "Verification artifact"})
+        for key, value in (("head_sha", "f" * 40), ("repository", "attacker/repo"), ("run_attempt", 2),
+                           ("environment_scope", "production")):
+            previous = card["lifecycle_verification"]["context"][key]
+            card["lifecycle_verification"]["context"][key] = value
+            with self.assertRaises(ValueError):
+                MODULE._lifecycle_context(card, "owner/repo")
+            card["lifecycle_verification"]["context"][key] = previous
+        row["evidence_revision"] = "sha256:" + "0" * 64
+        with self.assertRaises(ValueError):
+            MODULE._lifecycle_context(card, "owner/repo")
+
+    def test_freshness_runtime_behavior(self) -> None:
+        baseline = {
+            "version": 1, "operation": "change", "repository": "owner/repo",
+            "source_run_id": 12345, "source_run_attempt": 1,
+            "source_run_created_at": "2026-10-18T12:00:00Z",
+            "published_at": "2026-10-19T12:00:00Z",
+            "subject_digest": "sha256:" + "a" * 64,
+        }
+        result = subprocess.run(
+            ["node", str(ROOT / "tooling/tests/scorecard_freshness_harness.cjs")],
+            input=json.dumps({"baseline": baseline, "script": MODULE._FRESHNESS_SCRIPT}),
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def write_source(self, root: Path, card: dict[str, Any] | None = None) -> Path:
         source = root / "source"
         source.mkdir()
@@ -124,8 +215,213 @@ class RendererTests(unittest.TestCase):
                 ):
                     self.assertNotIn(private, text, path.name)
             page = (output / "index.html").read_text(encoding="utf-8")
+            self.assertIn('.freshness{position:sticky;top:12px;z-index:10;', page)
+            self.assertIn(':root{--snapshot-anchor-offset:120px}', page)
+            self.assertIn('@media(max-width:800px){:root{--snapshot-anchor-offset:24px}.freshness{position:static}', page)
+            self.assertIn('scroll-margin-top:var(--snapshot-anchor-offset)', page)
+            self.assertIn('padding:12px;z-index:20}', page)
+            self.assertIn('id="snapshot-freshness-status" role="status" aria-live="polite"', page)
+            self.assertIn('id="snapshot-refresh" href="?snapshot-refresh=12345-2"', page)
+            self.assertIn('<noscript><p>JavaScript is off.', page)
+            self.assertIn('Freshness not checked.', page)
             self.assertIn('<span class="brand-name">SkrillX</span>', page)
             self.assertNotIn('<span class="brand-name">Proof</span>', page)
+
+    def provider_card(self) -> dict[str, Any]:
+        card = scorecard(enforced=(0, 0), advisory=(1, 1))
+        provider = {"id": "github-codeql", "display_name": "PRIVATE untrusted label"}
+        card["controls"] = [
+            {"id": "deep-sast", "effective_mode": "advisory", "evidence_status": "passed",
+             "authoritative_provider": dict(provider), "configured_provider": dict(provider)},
+            {"id": "static-quality", "effective_mode": "not_activated", "evidence_status": "not_activated",
+             "authoritative_provider": None,
+             "configured_provider": {"id": "sonarqube", "display_name": "SonarQube"}},
+            {"id": "artifact-sbom", "effective_mode": "not_activated", "evidence_status": "not_activated",
+             "authoritative_provider": None, "configured_provider": None},
+        ]
+        return card
+
+    def test_default_setup_provider_has_public_label_without_hiding_missing_evidence(self) -> None:
+        card = self.provider_card()
+        card["status"] = "ORANGE"
+        card["advisory"] = {"passed": 0, "total": 1, "percent": 0.0}
+        row = card["controls"][0]
+        row["evidence_status"] = "no_result"
+        provider = {"id": "github-codeql-default-setup", "display_name": "PRIVATE ignored"}
+        row["authoritative_provider"] = provider
+        row["configured_provider"] = provider
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            metadata = self.render(self.write_source(root, card), root / "published")
+            result = next(row for row in metadata["controls"] if row["id"] == "deep-sast")
+            self.assertEqual(result["provider"], "GitHub CodeQL default setup")
+            self.assertEqual(result["status"], "no_result")
+            self.assertEqual(result["mode"], "advisory")
+
+    def test_provider_selection_is_visible_without_changing_activation_or_results(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); output = root / "published"
+            metadata = self.render(self.write_source(root, self.provider_card()), output)
+            rows = {row["id"]: row for row in metadata["controls"]}
+            self.assertEqual(rows["deep-sast"]["provider"], "GitHub CodeQL")
+            self.assertEqual(rows["static-quality"]["provider"], "SonarQube")
+            self.assertEqual(rows["static-quality"]["status"], "not_activated")
+            self.assertEqual(rows["artifact-sbom"]["provider"], "Not configured")
+            self.assertEqual(rows["runtime-assurance"]["provider"], "Not reported")
+            self.assertEqual((metadata["status"], metadata["decision"], metadata["passed"], metadata["total"]),
+                             ("GREEN", "allow", 1, 1))
+            for filename in ("index.html", "scorecard.md"):
+                text = (output / filename).read_text()
+                for label in ("Provider", "GitHub CodeQL", "SonarQube", "Not configured"):
+                    self.assertIn(label, text)
+            self.assertIn('>GitHub CodeQL</a>', (output / "index.html").read_text())
+            for path in output.iterdir():
+                self.assertNotIn("PRIVATE", path.read_text())
+
+    def test_missing_evidence_still_names_selected_provider_and_legacy_rows_are_honest(self) -> None:
+        card = self.provider_card()
+        card.update(status="ORANGE", advisory={"passed": 0, "total": 1})
+        card["controls"][0]["evidence_status"] = "no_result"
+        del card["controls"][0]["configured_provider"]
+        del card["controls"][1]["configured_provider"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            metadata = self.render(self.write_source(root, card), root / "published")
+            rows = {row["id"]: row for row in metadata["controls"]}
+            self.assertEqual(rows["deep-sast"]["provider"], "GitHub CodeQL")
+            self.assertEqual(rows["deep-sast"]["status"], "no_result")
+            self.assertEqual(rows["static-quality"]["provider"], "Not reported")
+
+    def test_malformed_conflicting_or_wrong_capability_providers_are_not_published(self) -> None:
+        for value in ([], "private", {}, {"id": []}, {"id": "github-codeql"},
+                      {"id": "github-codeql", "display_name": ""},
+                      {"id": "gitleaks", "display_name": "Private mismatch"}, None):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                card = self.provider_card(); card["controls"][0]["configured_provider"] = value
+                root = Path(directory)
+                metadata = self.render(self.write_source(root, card), root / "published")
+                row = next(row for row in metadata["controls"] if row["id"] == "deep-sast")
+                self.assertEqual(row["provider"], "Not reported")
+        row = {"configured_provider": {"id": "github-codeql", "display_name": "CodeQL"}}
+        self.assertEqual(MODULE._provider_label("build", row), "Not reported")
+
+    def test_custom_provider_identity_is_withheld_from_public_outputs(self) -> None:
+        card = self.provider_card()
+        provider = {"id": "private-provider", "display_name": "<script>private secret</script>"}
+        card["controls"][0].update(configured_provider=provider, authoritative_provider=provider)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); output = root / "published"
+            metadata = self.render(self.write_source(root, card), output)
+            row = next(row for row in metadata["controls"] if row["id"] == "deep-sast")
+            self.assertEqual(row["provider"], "Configured provider (see source report)")
+            for path in output.iterdir():
+                text = path.read_text()
+                self.assertNotIn("private-provider", text)
+                self.assertNotIn("private secret", text)
+                self.assertNotIn("<script>", text)
+
+    def test_provider_links_bind_configuration_and_reported_run_to_snapshot(self) -> None:
+        urls = ["https://github.com/owner/repo/actions/runs/42",
+                "https://github.com/owner/repo/actions/runs/42/attempts/2",
+                "https://github.com/owner/repo/actions/runs/42/job/3",
+                "https://github.com/owner/repo/actions/runs/42/attempts/2/job/3",
+                "https://github.com/owner/repo/runs/91"]
+        config_url = f"https://github.com/owner/repo/blob/{REVISION}/.proof/providers.yaml"
+        for url in urls:
+            for status, result_status in (("passed", "passed"), ("failed", "failed"),
+                                          ("blocked", "blocked"), ("no_result", "not_run")):
+                with self.subTest(url=url, status=status), tempfile.TemporaryDirectory() as directory:
+                    card = self.provider_card()
+                    card["repository"] = "private/forged"
+                    card["controls"][0].update(evidence_status=status, authoritative_result={
+                        "status": result_status, "producer": "GitHub Check: PRIVATE",
+                        "evidence": [f"PRIVATE check: run-bound artifact; {url}"]})
+                    if status != "passed":
+                        card.update(status="ORANGE", advisory={"passed": 0, "total": 1})
+                    root = Path(directory); output = root / "published"
+                    source = self.write_source(root, card)
+                    metadata = self.render(source, output)
+                    rows = {row["id"]: row for row in metadata["controls"]}
+                    self.assertEqual(rows["deep-sast"]["provider_config_url"], config_url)
+                    self.assertEqual(rows["deep-sast"]["provider_run_url"], url)
+                    self.assertEqual(rows["deep-sast"]["status"], status)
+                    self.assertEqual(rows["static-quality"]["provider_config_url"], config_url)
+                    self.assertIsNone(rows["static-quality"]["provider_run_url"])
+                    self.assertEqual(rows["artifact-sbom"]["provider_config_url"], config_url)
+                    self.assertIsNone(rows["runtime-assurance"]["provider_config_url"])
+                    for filename in ("index.html", "scorecard.md", "scorecard.json"):
+                        text = (output / filename).read_text()
+                        self.assertIn(url, text)
+                        self.assertIn(config_url, text)
+                        self.assertNotIn("PRIVATE", text)
+                        self.assertNotIn("private/forged", text)
+                    page = (output / "index.html").read_text()
+                    self.assertEqual(page.count(f'href="{url}"'), 3)
+                    self.assertIn(f'href="{url}">Open producer result', page)
+                    self.assertIn(f"[GitHub CodeQL]({config_url})", (output / "scorecard.md").read_text())
+                    self.assertTrue(all(row["provider_config_url"] is None
+                                        for row in MODULE.inspect_scorecard(source)["controls"]))
+
+    def test_collector_evidence_formats_publish_only_run_location(self) -> None:
+        url = "https://github.com/owner/repo/actions/runs/42/job/7"
+        for text in (f"CodeQL: {url}", f"CodeQL: success; {url}",
+                     f"CodeQL: run-bound artifact; {url}",
+                     f"Meaningful: 5 files, 97 changed lines. Total: 8 files.; {url}",
+                     f"Secret Scanning and push protection are enabled with no open alerts.; {url}"):
+            with self.subTest(text=text):
+                row = self.provider_card()["controls"][0]
+                row["authoritative_result"] = {"status": "passed", "evidence": [text]}
+                self.assertEqual(MODULE._provider_links(row, "GitHub CodeQL", "owner/repo", REVISION)["provider_run_url"], url)
+        row["evidence_status"] = "no_result"
+        row["authoritative_result"] = {"status": "not_run", "evidence": [f"CodeQL: skipped; {url}"]}
+        self.assertEqual(MODULE._provider_links(row, "GitHub CodeQL", "owner/repo", REVISION)["provider_run_url"], url)
+
+    def test_provider_run_links_reject_unsafe_or_unbound_evidence(self) -> None:
+        url = "https://github.com/owner/repo/actions/runs/42"
+        unsafe = [url + suffix for suffix in ("?token=secret", "#private", "/extra", "/", "/job/0", "/attempts/0", "\n")]
+        unsafe += [url.replace("42", value) for value in ("0", "-1", "01", "%34%32", "４２", "1" * 21)]
+        unsafe += [url.replace("github.com", host) for host in
+                   ("github.com.evil.example", "user:secret@github.com", "github.com:443", "GITHUB.COM")]
+        unsafe += [url.replace("owner/repo", "other/repo"), url.replace("https:", "http:"),
+                   "javascript:alert(1)", url.replace("/actions/", "/%61ctions/"), url + "\x7f"]
+        values = [[f"CodeQL: {value}"] for value in unsafe]
+        values += [None, {}, "CodeQL: " + url, [None, {}, 4], ["x" * 2001],
+                   [f"CodeQL: {url}"] * 101, [f"CodeQL: {url} trailing"]]
+        for evidence in values:
+            with self.subTest(evidence=evidence):
+                row = self.provider_card()["controls"][0]
+                row["authoritative_result"] = {"status": "passed", "evidence": evidence}
+                links = MODULE._provider_links(row, "GitHub CodeQL", "owner/repo", REVISION)
+                self.assertIsNone(links["provider_run_url"])
+                self.assertIsNotNone(links["provider_config_url"])
+        valid_row = self.provider_card()["controls"][0]
+        valid_row["authoritative_result"] = {"status": "passed", "evidence": [f"CodeQL: {url}"]}
+        mutations = [{"effective_mode": "not_activated"}, {"authoritative_provider": None},
+                     {"authoritative_provider": {"id": "gitleaks"}},
+                     {"authoritative_result": {"status": "failed", "evidence": [f"CodeQL: {url}"]}},
+                     {"configured_provider": {"id": "custom", "display_name": "Private"}},
+                     {"authoritative_result": {"status": "passed"}, "supplemental_results": [valid_row["authoritative_result"]]}]
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                row = {**valid_row, **mutation}
+                self.assertIsNone(MODULE._provider_links(row, MODULE._provider_label("deep-sast", row),
+                                                        "owner/repo", REVISION)["provider_run_url"])
+        # Skipped and malformed rows never acquire links or become passing evidence.
+        card = self.provider_card(); card["controls"][0]["evidence_status"] = "skipped"
+        self.assertTrue(all(row["provider_run_url"] is None for row in MODULE._control_details(card, "owner/repo")))
+
+    def test_public_provider_labels_match_builtin_catalog_capabilities(self) -> None:
+        config = json.loads((ROOT / "policies/provider-config.yaml").read_text())
+        for provider_id, (name, capabilities) in MODULE.PUBLIC_PROVIDERS.items():
+            if provider_id in PENDING_CATALOG_PROVIDERS:
+                continue
+            provider = config["providers"][provider_id]
+            self.assertEqual(name, provider["display_name"])
+            self.assertEqual(set(capabilities), set(provider["capabilities"]))
+            for control_id in capabilities:
+                value = {"id": provider_id, "display_name": "Not published"}
+                self.assertEqual(MODULE._provider_label(control_id, {"configured_provider": value}), name)
+        self.assertEqual(set(MODULE.PUBLIC_PROVIDERS) - PENDING_CATALOG_PROVIDERS, set(config["providers"]))
 
     def breakdown_card(self) -> dict[str, Any]:
         card = scorecard(status="ORANGE", enforced=(1, 1), advisory=(1, 4))
@@ -150,12 +446,147 @@ class RendererTests(unittest.TestCase):
             self.assertEqual(metadata["result_breakdown"]["enforced"], {
                 "passed": 1, "failed": 0, "blocked": 0, "unverified": 0,
             })
+            self.assertEqual(metadata["result_breakdown"]["inactive"], 1)
+            page = (output / "index.html").read_text()
+            self.assertIn("Selected checks", page)
+            self.assertIn("Failed: 1 · Blocked: 1 · Unable to verify: 1", page)
+            self.assertNotIn("not passed", page)
+            for label in ("Failed", "Blocked", "Not configured", "Disabled", "Awaiting manual run", "Unable to verify", "Inactive"):
+                self.assertNotIn(label + ": 0", page)
             for filename in ("index.html", "scorecard.md"):
                 text = (output / filename).read_text()
-                for expected in ("Unverified", "Blocked", "mergeability or release readiness",
+                self.assertIn("Tools available to adopt", text)
+                self.assertIn("Unreported checks have unknown selection and are not assumed excluded", text)
+                for expected in ("Unable to verify", "Blocked", "mergeability or release readiness",
                                  "current PR head", "Test totals", MODULE._SIZE_GUIDANCE):
                     self.assertIn(expected, text)
                 self.assertNotIn("private-", text)
+
+    def test_missing_evidence_guidance_is_public_safe_and_subject_specific(self) -> None:
+        ids = ["iac-misconfiguration", "artifact-provenance", "runtime-soak",
+               "dependency-vulnerability", "dependency-remediation", "build"]
+        card = scorecard(status="ORANGE", enforced=(0, 0), advisory=(0, len(ids)))
+        card["controls"] = [
+            {"id": control_id, "effective_mode": "advisory", "evidence_status": "no_result",
+             "reason": "PRIVATE-CANDIDATE-REASON"}
+            for control_id in ids
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "published"
+            self.render(self.write_source(root, card), output)
+            for filename in ("index.html", "scorecard.md"):
+                text = (output / filename).read_text()
+                for expected in ("evaluated commit", "verification artifact", "verification environment",
+                                 "manual Proof Lifecycle", "fork credential withholding",
+                                 "SECURITY_SETTINGS_TOKEN", "producer result for this evaluated revision",
+                                 "does not establish the exact cause", "not a passing result"):
+                    self.assertIn(expected, text)
+                self.assertNotIn("PRIVATE-CANDIDATE-REASON", text)
+
+    def test_public_snapshot_identity_and_trusted_base_configuration(self) -> None:
+        context = {"pull_request_number": 134, "base_revision": "b" * 40,
+                   "runtime_revision": "c" * 40, "publisher_revision": "d" * 40}
+        card = scorecard(enforced=(0, 0), advisory=(1, 1))
+        card["controls"] = [{"id": "build", "effective_mode": "advisory", "evidence_status": "passed",
+                             "configured_provider": {"id": "repository-build", "display_name": "Build"}}]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self.write_source(root, card)
+            result = self.render(source, root / "site", publication_context=context)
+            self.assertEqual(result["snapshot_identity"]["evaluated_revision"], REVISION)
+            for filename in ("index.html", "scorecard.md"):
+                text = (root / "site" / filename).read_text()
+                for expected in ("/pull/134", "/commit/" + REVISION, "PR base", "Policy / runtime", "Page renderer",
+                                 "GitHub required merge checks are separate"):
+                    self.assertIn(expected, text)
+            self.assertIn("/blob/" + "c" * 40, next(row for row in result["controls"] if row["id"] == "build")["provider_config_url"])
+            context["runtime_revision"] = None
+            self.render(source, root / "legacy", publication_context=context)
+            self.assertIn("Not recorded in this historical source", (root / "legacy/index.html").read_text())
+            for overrides in ({"pull_request_number": True}, {"base_revision": "bad"},
+                              {"publisher_revision": "<script>"}, {"runtime_revision": []}, {"extra": "private"}):
+                with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                    self.render(source, root / "invalid", publication_context={**context, **overrides})
+
+    def test_known_evidence_conditions_and_manual_checks_are_distinct(self) -> None:
+        rows = [
+            {"id": "iac-misconfiguration", "effective_mode": "advisory", "evidence_status": "no_result",
+             "authoritative_provider": {"id": "trivy-iac-config", "display_name": "Trivy"},
+             "authoritative_result": {"status": "no_result", "reason": "Lifecycle evidence unavailable: PR/head/base identity differs"}},
+            {"id": "dependency-vulnerability", "effective_mode": "advisory", "evidence_status": "no_result",
+             "authoritative_provider": {"id": "snyk-open-source", "display_name": "Snyk"},
+             "authoritative_result": {"status": "not_run", "reason": "Waiting is disabled for this provider; its check did not report this revision."}},
+            {"id": "pr-metadata", "effective_mode": "advisory", "evidence_status": "failed",
+             "authoritative_provider": {"id": "repository-pr-metadata", "display_name": "Metadata"},
+             "authoritative_result": {"status": "failed", "evidence": ["Pull-request body is missing required marker: ## Verification",
+                                      "Verified metadata producer; https://github.com/owner/repo/runs/123"]}},
+        ]
+        card = scorecard(status="ORANGE", enforced=(0, 0), advisory=(0, len(rows)))
+        card["controls"] = rows
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            metadata = self.render(self.write_source(root, card), root / "site")
+            published = {row["id"]: row for row in metadata["controls"]}
+            self.assertEqual(published["iac-misconfiguration"]["diagnostic"]["code"], "pr_context_mismatch")
+            self.assertEqual(published["dependency-vulnerability"]["diagnostic"]["code"], "provider_not_reported_no_wait")
+            page = (root / "site/index.html").read_text()
+            for expected in ("Evidence rejected", "not to wait", "## Verification", "Open producer result",
+                             "Manual lifecycle checks needing evidence (1)", "Toolkit policy decision"):
+                self.assertIn(expected, page)
+            self.assertIn('href="https://github.com/owner/repo/runs/123"', page)
+            for reason in MODULE._PUBLIC_REASONS:
+                row = {**rows[0], "authoritative_result": {"status": "no_result", "reason": reason}}
+                self.assertIsNotNone(MODULE._public_diagnostic(row))
+            ambiguous = {**rows[0], "authoritative_result": {"status": "no_result",
+                         "reason": "Duplicate matching GitHub check names make provider provenance ambiguous."}}
+            self.assertEqual(MODULE._public_diagnostic(ambiguous)["code"], "ambiguous_producer")
+            for bad in ("private reason", ["unhashable"]):
+                row = {**rows[0], "authoritative_result": {"status": "no_result", "reason": bad}}
+                self.assertIsNone(MODULE._public_diagnostic(row))
+            self.assertIsNone(MODULE._public_diagnostic({}))
+            self.assertIsNone(MODULE._public_diagnostic({**rows[0], "authoritative_provider": {"id": "private"}}))
+            self.assertIsNone(MODULE._public_diagnostic({**rows[0], "evidence_status": "passed"}))
+            skipped = {**rows[0], "authoritative_result": {"status": "no_result", "check_execution": {
+                "version": 1, "started_at": "2026-09-08T12:00:00Z", "completed_at": "2026-09-08T12:00:00Z",
+                "duration_seconds": 0, "conclusion": "skipped"}}}
+            self.assertEqual(MODULE._public_diagnostic(skipped)["code"], "producer_skipped")
+
+    def test_inline_metadata_card_links_to_its_bound_evaluation_run(self) -> None:
+        card = scorecard(status="ORANGE", enforced=(0, 0), advisory=(0, 1))
+        card["controls"] = [{"id": "pr-metadata", "effective_mode": "advisory", "evidence_status": "failed",
+                             "authoritative_provider": {"id": "repository-pr-metadata", "display_name": "Metadata"},
+                             "authoritative_result": {"status": "failed", "evidence": [
+                                 "Pull-request body is missing required marker: ## Verification"],
+                                 "pr_metadata": {"version": 1, "title_matches": True,
+                                                 "required_sections": 1, "missing_sections": 1}}}]
+        context = {"pull_request_number": 134, "base_revision": "b" * 40,
+                   "runtime_revision": None, "publisher_revision": "d" * 40}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            metadata = self.render(self.write_source(root, card), root / "site", publication_context=context)
+            row = next(row for row in metadata["controls"] if row["id"] == "pr-metadata")
+            self.assertEqual(row["provider_run_url"], RUN_URL)
+            page = (root / "site/index.html").read_text()
+            self.assertIn(f'href="{RUN_URL}">Open producer result', page)
+            self.assertIn("Missing required PR body section: ## Verification", page)
+
+    def test_empty_enforcement_is_not_presented_as_a_passing_check(self) -> None:
+        card = scorecard(status="GREEN", enforced=(0, 0), advisory=(1, 1))
+        card["controls"] = [
+            {"id": "build", "effective_mode": "advisory", "evidence_status": "passed"},
+            {"id": "runtime-soak", "effective_mode": "not_activated", "evidence_status": "not_activated"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            metadata = self.render(self.write_source(root, card), root / "published")
+            self.assertEqual(metadata["result_breakdown"]["inactive"], 1)
+            self.assertEqual(metadata["total"], 1)
+            page = (root / "published/index.html").read_text()
+            self.assertIn("No checks enforced", page)
+            self.assertNotIn("Inactive:", page)
+            self.assertIn("Checks relevant later", page)
+            self.assertNotIn('0<span>/0</span>', page)
 
     def test_incomplete_or_inconsistent_breakdown_is_unavailable(self) -> None:
         for mutation in ("missing", "empty", "duplicate", "unknown", "mode", "passed", "malformed"):
@@ -179,7 +610,10 @@ class RendererTests(unittest.TestCase):
                 metadata = self.render(self.write_source(root, card), root / "published")
                 self.assertEqual(metadata["result_breakdown"], {"availability": "unavailable"})
                 self.assertEqual(metadata["passed"], 2)
-                self.assertIn("Result breakdown unavailable", (root / "published/index.html").read_text())
+                page = (root / "published/index.html").read_text()
+                self.assertIn("Result breakdown unavailable", page)
+                self.assertNotIn("Inactive:", page)
+                self.assertNotIn("not passed", page)
 
     def scope_card(self, *, exceeded: bool = False) -> dict[str, Any]:
         card = scorecard(status="ORANGE" if exceeded else "GREEN", advisory=(3 if exceeded else 4, 4))
@@ -423,7 +857,7 @@ class RendererTests(unittest.TestCase):
             root = Path(directory)
             self.render(self.write_source(root, card), root / "output")
             page = (root / "output/index.html").read_text()
-            self.assertNotIn("excluded from the active-control totals", page)
+            self.assertNotIn("excluded from the selected-check totals", page)
             self.assertIn("whether they count toward the totals is unknown", page)
 
     def test_totals_are_reconciled_with_the_listed_checks(self) -> None:
@@ -440,10 +874,12 @@ class RendererTests(unittest.TestCase):
             root = Path(directory)
             self.render(self.write_source(root, card), root / "output")
             page = (root / "output/index.html").read_text()
-            inactive = len(ids) - 4
-            self.assertIn(f"The totals count 3 active checks. Of the {len(ids)} built-in checks listed below, "
-                          f"3 are active, {inactive} are not activated and 1 is not reported. "
-                          "Only active checks count toward the totals.", page)
+            available = sum(control_id not in {"build", "unit-tests", "deep-sast", "runtime-soak"}
+                            and control_id not in MODULE._LATER_STAGES for control_id in ids)
+            later = len(MODULE._LATER_STAGES) - 1
+            self.assertIn(f"The totals count 3 selected checks. Of the {len(ids)} built-in checks listed below, "
+                          f"3 are selected, {available} available to adopt, {later} relevant later and 1 is not reported. "
+                          "Only selected checks applicable to this evaluation count toward the totals; adoption options and later-stage checks are excluded. Selection does not mean execution or enforcement.", page)
             self.assertLess(page.index('class="metrics-note"'), page.index('id="results-title"'))
 
     def test_pull_request_checks_are_labeled_as_checked_separately(self) -> None:
@@ -473,7 +909,7 @@ class RendererTests(unittest.TestCase):
             self.assertIn("1 is checked on the pull request", page)
             self.assertIn("Checks marked Checked on the PR run against the pull request", page)
             markdown = (root / "output/scorecard.md").read_text()
-            self.assertIn("| PR Metadata | `pr-metadata` | Not activated | Checked on the PR |", markdown)
+            self.assertIn("| PR Metadata | `pr-metadata` | Not reported | — | Checked on the PR |", markdown)
 
     def test_reconciliation_mentions_custom_and_unmatched_rows(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -487,7 +923,7 @@ class RendererTests(unittest.TestCase):
             self.render(self.write_source(root), root / "output")
             page = (root / "output/index.html").read_text()
             self.assertIn("Individual results could not be matched to these totals", page)
-            self.assertNotIn("Only active checks count", page)
+            self.assertNotIn("Only selected checks count", page)
 
     def test_durations_are_human_readable(self) -> None:
         for seconds, expected in ((0, "0s"), (59, "59s"), (60, "1m 0s"), (743, "12m 23s"), (3723, "1h 2m 3s")):
@@ -495,7 +931,7 @@ class RendererTests(unittest.TestCase):
 
     def test_decision_meaning_reflects_enforcement(self) -> None:
         cases = (
-            (scorecard(), "ALLOW means the enforced controls are satisfied", False),
+            (scorecard(), "ALLOW means the enforced toolkit controls are satisfied", False),
             (scorecard(status="ORANGE", enforced=(0, 0), advisory=(3, 4)), "not gated by any control", True),
             (scorecard(status="RED", decision="block", enforced=(9, 10)), "BLOCK means at least one enforced control", False),
         )
@@ -507,6 +943,9 @@ class RendererTests(unittest.TestCase):
                 markdown = (root / "output/scorecard.md").read_text()
                 self.assertIn(expected, page)
                 self.assertIn(expected, markdown)
+                for text in (page, markdown):
+                    self.assertIn("Advisory results do not block", text)
+                    self.assertIn("Enforced checks require a pass", text)
                 self.assertEqual("Advisory only" in page, ungated)
                 if card["decision"] == "block":
                     self.assertNotIn("ALLOW means", page)
@@ -832,6 +1271,153 @@ class RendererTests(unittest.TestCase):
             self.assertIn("does not include whether the title matches, required sections present and missing.",
                           card_html[:card_html.index("</article>")])
 
+    def test_explicit_activation_labels_reach_html_markdown_and_json(self) -> None:
+        states = [("disabled", "Disabled"), ("not_configured", "Not configured"),
+                  ("awaiting_manual_run", "Awaiting manual run")]
+        for code, label in states:
+            reason = next(reason for reason, value in MODULE._PUBLIC_REASONS.items() if value[0] == code)
+            card = scorecard(status="ORANGE", enforced=(0, 0), advisory=(0, 1))
+            card["controls"] = [{"id": "dependency-vulnerability", "effective_mode": "advisory",
+                                 "evidence_status": "no_result",
+                                 "authoritative_provider": {"id": "snyk-open-source", "display_name": "Snyk"},
+                                 "authoritative_result": {"status": "not_run", "reason": reason}}]
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                metadata = self.render(self.write_source(root, card), root / "site")
+                row = next(row for row in metadata["controls"] if row["id"] == "dependency-vulnerability")
+                self.assertEqual(row["activation"], code)
+                self.assertEqual(row["mode"], "advisory")
+                self.assertEqual(row["status"], "no_result")
+                for filename in ("index.html", "scorecard.md"):
+                    text = (root / "site" / filename).read_text()
+                    self.assertIn(label + ": 1", text)
+                    self.assertNotIn("Unable to verify: 0", text)
+                    self.assertIn("Advisory", text)
+                page = (root / "site/index.html").read_text()
+                self.assertNotIn("Unable to verify: 0", page[page.index('<div class="metrics">'):page.index('id="results-title"')])
+
+    def test_stage_scope_discovery_does_not_dilute_selected_score(self) -> None:
+        # The 16 checks a full Core + GitHub adoption selects for pull requests.
+        selected = {
+            "build",
+            "change-scope",
+            "changed-code-coverage",
+            "custom-static-analysis",
+            "deep-sast",
+            "dependency-change-review",
+            "dependency-remediation",
+            "documentation-validation",
+            "format-and-lint",
+            "migration-validation",
+            "platform-secret-protection",
+            "pr-metadata",
+            "repository-ground-truth",
+            "repository-validation",
+            "secret-detection",
+            "unit-tests",
+        }
+        card = scorecard(status="GREEN", enforced=(0, 0), advisory=(len(selected), len(selected)))
+        card["controls"] = [{"id": control_id, "effective_mode": "advisory" if control_id in selected else "not_activated",
+                             "evidence_status": "passed" if control_id in selected else "not_activated"}
+                            for control_id, *_ in MODULE.PUBLIC_CONTROLS]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            metadata = self.render(self.write_source(root, card), root / "site")
+            self.assertEqual(metadata["total"], 16)
+            self.assertEqual(metadata["passed"], 16)
+            self.assertEqual(metadata["evaluation_stage"], "pull-request-development")
+            self.assertEqual(metadata["selection_counts"], {"selected": 16, "available-to-adopt": 9,
+                             "relevant-later": 8, "unknown": 0, "evaluation-context": 0})
+            page = (root / "site/index.html").read_text()
+            overview = page[page.index('<section class="catalog-overview"'):page.index('<aside class="freshness"')]
+            self.assertIn('All 33 checks', overview)
+            self.assertIn('Selected <span>(16)</span>', overview)
+            self.assertIn('Available to adopt <span>(9)</span>', overview)
+            self.assertIn('Relevant later <span>(8)</span>', overview)
+            self.assertEqual(overview.count('<li>'), 33)
+            for control_id, name, *_ in MODULE.PUBLIC_CONTROLS:
+                self.assertEqual(overview.count(f'href="#check-{control_id}"'), 1)
+                self.assertIn(f'id="check-{control_id}"', page)
+            self.assertIn('Lifecycle verification stays manual', overview)
+            self.assertIn('All checks are optional to adopt', overview)
+            selected_table = page[page.index('id="checks-title"'):page.index('id="check-details-title"')]
+            self.assertNotIn("Static Quality", selected_table)
+            self.assertNotIn("Artifact SBOM", selected_table)
+            for title in ("Selected checks", "Tools available to adopt", "Checks relevant later"):
+                self.assertIn(title, page)
+                self.assertIn(title, (root / "site/scorecard.md").read_text())
+            self.assertIn("overrides.change", page)
+            self.assertIn("overrides.release", page)
+            self.assertIn("Manual producers remain manual", page)
+            self.assertNotIn("Unable to verify:", page)
+            self.assertNotIn("Inactive:", page)
+            self.assertNotIn("Counts not reported", page[page.index('id="available-tools-title"'):])
+
+    def test_catalog_overview_keeps_failures_selected_and_unknowns_explicit(self) -> None:
+        rows = [{"id": "artifact-sbom", "name": "Artifact SBOM", "mode": "advisory", "status": "failed"},
+                {"id": "unit-tests", "name": "Unit Tests", "mode": "not_activated", "status": "not_reported"},
+                {"id": "pr-metadata", "name": "PR Metadata", "mode": "not_activated",
+                 "status": "not_activated", "separate_subject": "pull-request"}]
+        overview = MODULE._catalog_overview(rows)
+        self.assertIn('data-selection="selected"', overview)
+        self.assertIn('Selected <span>(1)</span>', overview)
+        self.assertIn('Selection unknown <span>(1)</span>', overview)
+        self.assertIn('Other evaluation context <span>(1)</span>', overview)
+        self.assertNotIn('data-selection="available-to-adopt"', overview)
+        self.assertNotIn('data-selection="relevant-later"', overview)
+        self.assertIn('selection does not mean passed', overview)
+
+    def test_scope_classification_never_hides_selected_failures(self) -> None:
+        for status in ("passed", "failed", "blocked", "no_result"):
+            for mode in ("advisory", "enforced"):
+                row = {"id": "artifact-sbom", "mode": mode, "status": status}
+                self.assertEqual(MODULE._selection_group(row), "selected")
+        self.assertEqual(MODULE._selection_group({"id": "artifact-sbom", "mode": "not_activated", "status": "not_reported"}), "unknown")
+        row = {"id": "pr-metadata", "mode": "not_activated", "status": "not_activated", "separate_subject": "pull-request"}
+        self.assertEqual(MODULE._selection_group(row), "evaluation-context")
+        catalog = json.loads((ROOT / "policies/control-catalog.yaml").read_text())["controls"]
+        future = {row["id"] for row in catalog if row["stage"] not in {"change", "change-and-release"}}
+        self.assertEqual(set(MODULE._LATER_STAGES), future)
+
+    def test_zero_counts_are_hidden_without_changing_evidence(self) -> None:
+        breakdown = {"availability": "available", "inactive": 0,
+                     "overall": {"passed": 2, "failed": 0, "blocked": 0, "unverified": 1},
+                     "advisory": {"passed": 2, "failed": 0, "blocked": 0, "unverified": 1},
+                     "enforced": {"passed": 0, "failed": 0, "blocked": 0, "unverified": 0}}
+        for render in (MODULE._breakdown_html, MODULE._breakdown_markdown):
+            output = render(breakdown)
+            self.assertIn("Passed", output)
+            self.assertIn("Unavailable evidence", output)
+            self.assertNotIn('<th scope="col">Failed</th>', output)
+            self.assertNotIn("| Failed |", output)
+            self.assertNotIn('<th scope="row">Enforced</th>', output)
+            self.assertNotIn("| Enforced |", output)
+        self.assertEqual(breakdown["overall"]["failed"], 0)
+        self.assertNotIn(": 0", MODULE._activation_summary([{"status": "passed"}]))
+        self.assertIn("No unavailable evidence", MODULE._activation_summary([{"status": "passed"}]))
+        for mode in ("overall", "advisory", "enforced"):
+            breakdown[mode] = dict.fromkeys(breakdown[mode], 0)
+        for render in (MODULE._breakdown_html, MODULE._breakdown_markdown):
+            self.assertIn("No check results reported", render(breakdown))
+
+    def test_activation_labels_do_not_change_advisory_mode_or_results(self) -> None:
+        for code, label in (("disabled", "Disabled"), ("not_configured", "Not configured"),
+                            ("awaiting_manual_run", "Awaiting manual run"),
+                            ("pr_context_mismatch", "Unable to verify"),
+                            ("ambiguous_producer", "Unable to verify")):
+            row = {"status": "no_result", "mode": "advisory", "diagnostic": {"code": code}}
+            self.assertEqual(MODULE._result_label(row)[0], label)
+            self.assertEqual(row["mode"], "advisory")
+            self.assertEqual(row["status"], "no_result")
+        row = {"status": "passed", "mode": "advisory", "diagnostic": {"code": "disabled"}}
+        self.assertEqual(MODULE._result_label(row)[0], "Passed")
+        self.assertEqual(MODULE._activation_state(row), "reported")
+        summary = MODULE._activation_summary([
+            {"status": "no_result", "diagnostic": {"code": code}}
+            for code in ("disabled", "not_configured", "awaiting_manual_run", "ambiguous_producer")])
+        for label in ("Disabled", "Not configured", "Awaiting manual run", "Unable to verify"):
+            self.assertIn(label + ": 1", summary)
+
     def test_public_catalog_matches_canonical_controls(self) -> None:
         catalog = json.loads((ROOT / "policies/control-catalog.yaml").read_text())["controls"]
         expected = [(row["id"], "PR Size" if row["id"] == "change-scope" else row["name"], row["purpose"]) for row in catalog]
@@ -859,7 +1445,7 @@ class RendererTests(unittest.TestCase):
                     self.assertNotIn(private, text)
             page = (root / "output/index.html").read_text()
             self.assertEqual(page.count('<article class="check-detail '), len(MODULE.PUBLIC_CONTROLS))
-            for label in ("Passed", "Failed", "Blocked", "Unverified", "Not activated", "Not reported"):
+            for label in ("Passed", "Failed", "Blocked", "Unable to verify", "Relevant later", "Not reported"):
                 self.assertIn(label, page)
             self.assertIn('href="#size-title"', page)
             self.assertEqual(page.count('scope="rowgroup"'), 4)
@@ -880,8 +1466,8 @@ class RendererTests(unittest.TestCase):
             self.assertLess(page.index('id="check-deep-sast"'), page.index('id="check-build"'))
             self.assertLess(page.index('id="check-build"'), page.index('id="inactive-title"'))
             self.assertLess(page.index('id="inactive-title"'), page.index('id="check-runtime-soak"'))
-            self.assertIn("Checked elsewhere, not activated, or not reported <span>(", page)
-            self.assertIn("Not activated checks are excluded from the active-control totals.", page)
+            self.assertIn("Other evaluation context or selection unknown <span>(", page)
+            self.assertIn("Optional; excluded from this stage’s score.", page)
             self.assertIn("whether they count toward the totals is unknown", page)
             self.assertNotIn("excluded from the totals above", page)
             # PR Size measurements are a subsection of its card, not a nested titled panel.
@@ -893,7 +1479,7 @@ class RendererTests(unittest.TestCase):
             self.assertIn('<a href="#check-build">Build</a> <code class="check-id">build</code>', page)
             self.assertIn('<h3>Build <code class="check-id">build</code></h3>', page)
             markdown = (root / "output/scorecard.md").read_text()
-            self.assertIn("| Check | ID | Mode | Result | Purpose |", markdown)
+            self.assertIn("| Check | ID | Provider | Mode | Result | Purpose |", markdown)
             self.assertIn("| Build | `build` |", markdown)
             self.assertIn('aria-label="Source report for Build"', page)
             self.assertNotIn('aria-label="Source report for Artifact SBOM"', page)

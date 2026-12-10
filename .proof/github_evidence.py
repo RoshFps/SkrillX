@@ -136,13 +136,14 @@ def check_execution(check: dict[str, Any], status: str) -> dict[str, Any] | None
     return execution
 
 
-def _request(url: str, token: str) -> Any:
+def _request(url: str, token: str, *, follow_redirects: bool = True) -> Any:
     request = Request(url, headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {token}",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    with urlopen(request, timeout=20) as response:
+    open_request = urlopen if follow_redirects else build_opener(NoRedirectHandler()).open
+    with open_request(request, timeout=20) as response:
         return json.load(response)
 
 
@@ -260,6 +261,8 @@ def not_run(check_name: str, reason: str) -> dict[str, Any]:
 
 def check_matches_declared_app(check: dict[str, Any], contract: dict[str, Any]) -> bool:
     """Return whether a same-name check came from the contract's declared app class."""
+    if contract.get("provider_id") == CODEQL_DEFAULT_PROVIDER:
+        return codeql_app(check.get("app"), "github-advanced-security", 57789)
     app = check.get("app")
     actual_slug = app.get("slug") if isinstance(app, dict) else None
     app_slug = contract.get("app_slug")
@@ -639,6 +642,262 @@ def self_reported_measurements(
     return measurements
 
 
+CODEQL_DEFAULT_PROVIDER = "github-codeql-default-setup"
+CODEQL_DEFAULT_PATH = "dynamic/github-code-scanning/codeql"
+CODEQL_LANGUAGES = {
+    "actions": "actions", "c-cpp": "c-cpp", "cpp": "c-cpp",
+    "csharp": "csharp", "go": "go", "java": "java-kotlin",
+    "java-kotlin": "java-kotlin", "kotlin": "java-kotlin",
+    "javascript": "javascript-typescript", "typescript": "javascript-typescript",
+    "javascript-typescript": "javascript-typescript", "python": "python",
+    "ruby": "ruby", "rust": "rust", "swift": "swift",
+}
+
+
+def codeql_require(condition: Any, reason: str) -> None:
+    if not condition:
+        raise ValueError(reason)
+
+
+def codeql_id(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def codeql_app(app: Any, slug: str, app_id: int) -> bool:
+    return isinstance(app, dict) and app.get("slug") == slug and app.get("id") == app_id
+
+
+def codeql_pages(url: str, token: str, key: str | None = None) -> list[dict[str, Any]]:
+    """Require complete bounded enumeration, including stable totals and unique IDs."""
+    records: list[dict[str, Any]] = []
+    expected_total = None
+    for page in range(1, MAX_CHECK_RUN_PAGES + 1):
+        payload = _request(f"{url}{'&' if '?' in url else '?'}per_page=100&page={page}", token)
+        if key is not None:
+            codeql_require(isinstance(payload, dict), "CodeQL enumeration response is malformed.")
+            total = payload.get("total_count")
+            codeql_require(isinstance(total, int) and not isinstance(total, bool) and total >= 0,
+                           "CodeQL enumeration count is malformed.")
+            codeql_require(expected_total is None or total == expected_total,
+                           "CodeQL enumeration count changed during collection.")
+            expected_total = total
+            batch = payload.get(key)
+        else:
+            batch = payload
+        codeql_require(isinstance(batch, list) and len(batch) <= 100,
+                       "CodeQL enumeration page is malformed.")
+        codeql_require(all(isinstance(item, dict) and codeql_id(item.get("id")) for item in batch),
+                       "CodeQL enumeration contains malformed identities.")
+        records.extend(batch)
+        codeql_require(len({item["id"] for item in records}) == len(records),
+                       "CodeQL enumeration contains duplicate identities.")
+        if len(batch) < 100:
+            codeql_require(expected_total is None or expected_total == len(records),
+                           "Complete CodeQL enumeration could not be proven.")
+            return records
+    raise ValueError("CodeQL enumeration exceeded the bounded page limit.")
+
+
+def codeql_configuration_tree(api: str, revision: str, token: str) -> list[tuple[str, str, str, str]]:
+    tree = _request(f"{api}/git/trees/{quote(revision, safe='')}?recursive=1", token)
+    codeql_require(isinstance(tree, dict) and tree.get("truncated") is False
+                   and isinstance(tree.get("tree"), list), "CodeQL configuration tree is incomplete.")
+    entries = []
+    paths = set()
+    for entry in tree["tree"]:
+        codeql_require(isinstance(entry, dict) and isinstance(entry.get("path"), str)
+                       and bool(entry["path"]) and entry["path"] not in paths,
+                       "CodeQL configuration tree is malformed or ambiguous.")
+        path = entry["path"]
+        paths.add(path)
+        if path in {".github", ".github/codeql"} or path.startswith(".github/codeql/"):
+            codeql_require(isinstance(entry.get("sha"), str)
+                           and re.fullmatch(r"[0-9a-f]{40}", entry["sha"]) is not None
+                           and (entry.get("type"), entry.get("mode")) in {
+                               ("tree", "040000"), ("blob", "100644"), ("blob", "100755"),
+                           } and (path not in {".github", ".github/codeql"} or entry["type"] == "tree"),
+                           "CodeQL configuration includes an unsupported link, submodule or malformed entry.")
+            if path != ".github":
+                entries.append((path, entry["type"], entry["mode"], entry["sha"]))
+    return sorted(entries)
+
+
+def codeql_default_configuration(api: str, token: str) -> Any:
+    """Keep the optional settings credential confined to this exact GET endpoint."""
+    codeql_require(re.fullmatch(r"https://api\.github\.com/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", api) is not None,
+                   "CodeQL default setup repository endpoint is invalid.")
+    configuration_token = os.environ.get("PROOF_CODEQL_CONFIGURATION_TOKEN") or token
+    try:
+        return _request(f"{api}/code-scanning/default-setup", configuration_token, follow_redirects=False)
+    except HTTPError as error:
+        if error.code in {401, 403}:
+            raise ValueError(
+                "CodeQL default setup configuration could not be read (HTTP 401/403). "
+                "Optionally configure the PROOF_CODEQL_CONFIGURATION_TOKEN repository secret with "
+                "Administration: read permission scoped to this repository, and verify default setup is enabled. "
+                "The workflow GITHUB_TOKEN cannot grant Administration: read; evidence remains unverified."
+            ) from None
+        raise
+    except ValueError:
+        raise ValueError("CodeQL default setup configuration response or credential could not be validated.") from None
+
+
+def codeql_default_evidence(
+    repo: str, revision: str, token: str, contract: dict[str, Any],
+    check: dict[str, Any], provider_name: str,
+    trusted_base_revision: str | None, pull_request_number: int | None,
+) -> dict[str, Any]:
+    """Recognize GitHub-managed CodeQL only through its independent platform identities."""
+    try:
+        codeql_require(contract == {
+            "check_name": "CodeQL", "workflow": "CodeQL", "workflow_path": CODEQL_DEFAULT_PATH,
+            "provider_id": CODEQL_DEFAULT_PROVIDER, "control_ids": ["deep-sast"],
+        }, "The CodeQL default setup provider contract is invalid.")
+        codeql_require(codeql_app(check.get("app"), "github-advanced-security", 57789),
+                       "The CodeQL default setup check application is not GitHub Advanced Security.")
+        codeql_require(codeql_id(check.get("id")) and isinstance(check.get("check_suite"), dict)
+                       and codeql_id(check["check_suite"].get("id")),
+                       "CodeQL aggregate check or suite identity is missing or malformed.")
+        codeql_require(check.get("name") == "CodeQL" and check.get("head_sha") == revision
+                       and check.get("status") == "completed"
+                       and check.get("conclusion") in {"success", "failure"},
+                       "The CodeQL default setup result is incomplete or not bound to the exact head.")
+        codeql_require(codeql_id(pull_request_number) and isinstance(trusted_base_revision, str)
+                       and bool(trusted_base_revision), "CodeQL default setup requires an exact PR and trusted base.")
+        api = f"https://api.github.com/repos/{repo}"
+        pr = _request(f"{api}/pulls/{pull_request_number}", token)
+        codeql_require(isinstance(pr, dict) and pr.get("number") == pull_request_number
+                       and pr.get("head", {}).get("sha") == revision
+                       and pr.get("base", {}).get("sha") == trusted_base_revision
+                       and pr.get("base", {}).get("repo", {}).get("full_name") == repo,
+                       "CodeQL default setup pull request or base binding does not match.")
+        repo_id = pr["base"]["repo"].get("id")
+        codeql_require(codeql_id(repo_id), "CodeQL repository identity is missing.")
+        owner_type = pr["base"]["repo"].get("owner", {}).get("type")
+        codeql_require(owner_type in {"User", "Organization"}, "CodeQL repository owner type is unknown.")
+        if owner_type == "Organization":
+            properties = _request(f"{api}/properties/values", token)
+            codeql_require(isinstance(properties, list) and all(isinstance(item, dict) for item in properties),
+                           "CodeQL repository properties could not be verified.")
+            codeql_require(not any(item.get("property_name", "").startswith("github-codeql-")
+                                   and item.get("value") not in (None, "", []) for item in properties),
+                           "Custom CodeQL repository properties are unsupported for default setup evidence.")
+        setup = codeql_default_configuration(api, token)
+        codeql_require(isinstance(setup, dict) and setup.get("state") == "configured",
+                       "CodeQL default setup is not configured or could not be verified.")
+        codeql_require(not (set(setup) - {
+            "state", "languages", "query_suite", "threat_model", "updated_at", "schedule",
+            "runner_type", "runner_label",
+        }), "CodeQL default setup contains unsupported configuration fields.")
+        languages = setup.get("languages")
+        codeql_require(isinstance(languages, list) and bool(languages)
+                       and all(isinstance(lang, str) and lang in CODEQL_LANGUAGES for lang in languages)
+                       and len(set(languages)) == len(languages),
+                       "CodeQL configured languages are missing, duplicated or unsupported.")
+        required_languages = {CODEQL_LANGUAGES[lang] for lang in languages}
+        runs = codeql_pages(f"{api}/actions/runs?head_sha={quote(revision, safe='')}&event=dynamic", token,
+                            "workflow_runs")
+        runs = [run for run in runs if run.get("path") == CODEQL_DEFAULT_PATH]
+        codeql_require(len(runs) == 1, "CodeQL default setup has no unique workflow run for this head.")
+        run = _request(f"{api}/actions/runs/{runs[0]['id']}", token)
+        pr_ref = f"refs/pull/{pull_request_number}/head"
+        codeql_require(isinstance(run, dict) and run.get("id") == runs[0]["id"]
+                       and run.get("path") == CODEQL_DEFAULT_PATH and run.get("event") == "dynamic"
+                       and run.get("head_sha") == revision and run.get("head_branch") == pr_ref
+                       and run.get("repository", {}).get("id") == repo_id
+                       and run.get("repository", {}).get("full_name") == repo
+                       and run.get("status") == "completed" and run.get("conclusion") == "success"
+                       and run.get("run_attempt") == 1 and codeql_id(run.get("workflow_id"))
+                       and codeql_id(run.get("check_suite_id")),
+                       "CodeQL default setup workflow provenance is incomplete or ambiguous.")
+        timestamp = evaluator_module().check_timestamp
+        started = timestamp(run.get("run_started_at"))
+        finished = timestamp(run.get("updated_at"))
+        codeql_require(timestamp(setup.get("updated_at")) <= started <= finished,
+                       "CodeQL default setup configuration changed after the analysis started.")
+        workflow = _request(f"{api}/actions/workflows/{run['workflow_id']}", token)
+        codeql_require(isinstance(workflow, dict) and workflow.get("id") == run["workflow_id"]
+                       and workflow.get("path") == CODEQL_DEFAULT_PATH and workflow.get("name") == "CodeQL"
+                       and workflow.get("state") == "active", "CodeQL managed workflow identity does not match.")
+        codeql_require(codeql_configuration_tree(api, revision, token)
+                       == codeql_configuration_tree(api, trusted_base_revision, token),
+                       "CodeQL configuration differs from the trusted base.")
+        jobs = codeql_pages(f"{api}/actions/runs/{run['id']}/attempts/1/jobs", token, "jobs")
+        suite_checks = codeql_pages(f"{api}/check-suites/{run['check_suite_id']}/check-runs?filter=all",
+                                   token, "check_runs")
+        expected_names = {f"Analyze ({language})" for language in required_languages}
+        codeql_require({job.get("name") for job in jobs if str(job.get("name", "")).startswith("Analyze (")}
+                       == expected_names
+                       and {item.get("name") for item in suite_checks
+                            if str(item.get("name", "")).startswith("Analyze (")} == expected_names,
+                       "CodeQL analysis jobs differ from the configured language set.")
+        language_windows = {}
+        for language in sorted(required_languages):
+            name = f"Analyze ({language})"
+            matching_jobs = [job for job in jobs if job.get("name") == name]
+            matching_checks = [item for item in suite_checks if item.get("name") == name]
+            codeql_require(len(matching_jobs) == len(matching_checks) == 1,
+                           "CodeQL configured language analysis is missing or ambiguous.")
+            job, native_check = matching_jobs[0], matching_checks[0]
+            codeql_require(job["id"] == native_check["id"] and job.get("run_id") == run["id"]
+                           and job.get("run_attempt") == 1 and job.get("head_sha") == revision
+                           and job.get("status") == "completed" and job.get("conclusion") == "success"
+                           and native_check.get("head_sha") == revision
+                           and native_check.get("status") == "completed"
+                           and native_check.get("conclusion") == "success"
+                           and native_check.get("check_suite", {}).get("id") == run["check_suite_id"]
+                           and codeql_app(native_check.get("app"), "github-actions", 15368),
+                           "CodeQL language job and check provenance do not match.")
+            job_started, job_completed = timestamp(job.get("started_at")), timestamp(job.get("completed_at"))
+            codeql_require(started <= job_started <= job_completed <= finished,
+                           "CodeQL analysis job timing does not match the managed run.")
+            language_windows[language] = (job_started, job_completed)
+        analyses = codeql_pages(f"{api}/code-scanning/analyses?ref={quote(pr_ref, safe='')}", token)
+        current = [item for item in analyses if item.get("commit_sha") == revision
+                   and item.get("tool", {}).get("name") == "CodeQL"]
+        codeql_require(len(current) == len(required_languages),
+                       "CodeQL exact-head analyses are missing or ambiguous.")
+        observed = set()
+        for analysis in current:
+            environment = json.loads(analysis.get("environment", ""))
+            codeql_require(isinstance(environment, dict), "CodeQL analysis environment is malformed.")
+            language = environment.get("language")
+            codeql_require(isinstance(language, str) and language in required_languages
+                           and language not in observed and analysis.get("ref") == pr_ref
+                           and analysis.get("analysis_key") == f"{CODEQL_DEFAULT_PATH}:analyze"
+                           and analysis.get("category") == f"/language:{language}"
+                           and analysis.get("error") == "" and analysis.get("warning") == ""
+                           and language_windows[language][0] <= timestamp(analysis.get("created_at"))
+                           <= language_windows[language][1],
+                           "CodeQL exact-head analysis provenance is incomplete or ambiguous.")
+            observed.add(language)
+        codeql_require(observed == required_languages, "CodeQL configured language analysis is incomplete.")
+        fresh_checks = [item for item in enumerate_check_runs(repo, revision, token, "CodeQL")
+                        if codeql_app(item.get("app"), "github-advanced-security", 57789)]
+        codeql_require(len(fresh_checks) == 1 and all(fresh_checks[0].get(field) == check.get(field)
+                       for field in ("id", "name", "head_sha", "status", "conclusion", "check_suite", "app")),
+                       "CodeQL aggregate check changed or became ambiguous during collection.")
+        codeql_require(_request(f"{api}/actions/runs/{run['id']}", token) == run
+                       and codeql_default_configuration(api, token) == setup,
+                       "CodeQL managed run or configuration changed during collection.")
+        final_runs = codeql_pages(f"{api}/actions/runs?head_sha={quote(revision, safe='')}&event=dynamic", token,
+                                  "workflow_runs")
+        codeql_require([item for item in final_runs if item.get("path") == CODEQL_DEFAULT_PATH] == runs,
+                       "CodeQL managed workflow run enumeration changed during collection.")
+        if owner_type == "Organization":
+            codeql_require(_request(f"{api}/properties/values", token) == properties,
+                           "CodeQL repository properties changed during collection.")
+        result = check_run_evidence("deep-sast", provider_name, check)
+        result["evidence"] = [
+            f"CodeQL default setup: {check['conclusion']}; https://github.com/{repo}/actions/runs/{run['id']}",
+            "Verified configured languages: " + ", ".join(sorted(required_languages)),
+        ]
+        return bounded_result(result)
+    except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        reason = str(error) if type(error) is ValueError else "CodeQL default setup platform provenance could not be verified."
+        return not_run("CodeQL", reason)
+
+
 def proven_check_evidence(
     repo: str,
     revision: str,
@@ -649,7 +908,16 @@ def proven_check_evidence(
     *,
     trusted_base_revision: str | None = None,
     trusted_workflow_ref: str | None = None,
+    _run_provenance: dict[str, Any] | None = None,
+    pull_request_number: int | None = None,
 ) -> dict[str, Any]:
+    # Output only: never trust caller-provided workflow metadata.
+    if _run_provenance is not None:
+        _run_provenance.clear()
+    if contract.get("provider_id") == CODEQL_DEFAULT_PROVIDER:
+        return codeql_default_evidence(
+            repo, revision, token, contract, check, provider_name, trusted_base_revision, pull_request_number,
+        )
     check_name = contract["check_name"]
     if check.get("name") != check_name:
         return not_run(check_name, "The GitHub check name does not match the declared provider contract.")
@@ -769,10 +1037,15 @@ def proven_check_evidence(
                 "A trusted path, including the workflow definition, differs from the trusted base.",
             )
     else:
-        return run_artifact_evidence(
+        result = run_artifact_evidence(
             repo, revision, token, run_id, contract, check, provider_name,
             trusted_base_revision, trusted_workflow_ref,
         )
+        if _run_provenance is not None and result["status"] in {"passed", "failed"}:
+            _run_provenance.update({key: workflow_run.get(key) for key in (
+                "id", "workflow_id", "run_number", "run_attempt", "status",
+            )})
+        return result
     result = check_run_evidence(check_name, provider_name, check)
     control_ids = contract.get("control_ids") or []
     if len(control_ids) == 1:
@@ -783,6 +1056,79 @@ def proven_check_evidence(
             result["measurements"] = measurements
     return result
 
+
+
+def scope_consensus_evidence(
+    repo: str, revision: str, token: str, contract: dict[str, Any],
+    checks: list[dict[str, Any]], provider_name: str,
+    trusted_base_revision: str | None, trusted_workflow_ref: str | None,
+) -> dict[str, Any]:
+    """Resolve repeated scope checks only when every fully proven run agrees."""
+    check_name = contract["check_name"]
+    ambiguous = "Duplicate matching GitHub check names make provider provenance ambiguous."
+    if (
+        contract.get("provider_id") != "repository-change-scope"
+        or contract.get("control_ids") != ["change-scope"]
+        or contract.get("app_slug")
+        or not all(isinstance(contract.get(key), str) and contract[key] for key in (
+            "external_id_prefix", "artifact_name_prefix", "artifact_member", "workflow", "workflow_path",
+        ))
+    ):
+        return not_run(check_name, ambiguous)
+    # Bound per-candidate API work and public provenance records. Never truncate
+    # the candidate set and claim agreement over only a subset.
+    if len(checks) > 100:
+        return not_run(check_name, "Too many duplicate scope checks to verify complete consensus.")
+    verified = []
+    check_ids: set[int] = set()
+    run_ids: set[int] = set()
+    run_numbers: set[int] = set()
+    workflow_id = None
+    consensus = None
+    for check in checks:
+        check_id = check.get("id")
+        if type(check_id) is not int or check_id <= 0 or check_id in check_ids:
+            return not_run(check_name, "Duplicate scope checks lack distinct positive check identities.")
+        check_ids.add(check_id)
+        provenance: dict[str, Any] = {}
+        try:
+            result = proven_check_evidence(
+                repo, revision, token, contract, check, provider_name,
+                trusted_base_revision=trusted_base_revision,
+                trusted_workflow_ref=trusted_workflow_ref,
+                _run_provenance=provenance,
+            )
+            evaluator_module().validate_change_scope(result.get("change_scope"), result["status"])
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            return not_run(check_name, "Every duplicate scope check requires verified run-bound scope measurements.")
+        if (
+            any(type(provenance.get(key)) is not int or provenance[key] <= 0
+                for key in ("id", "workflow_id", "run_number"))
+            or type(provenance.get("run_attempt")) is not int
+            or provenance["run_attempt"] != 1
+            or provenance.get("status") != "completed"
+            or provenance["id"] in run_ids
+            or provenance["run_number"] in run_numbers
+            or (workflow_id is not None and workflow_id != provenance["workflow_id"])
+        ):
+            return not_run(check_name, "Duplicate scope checks lack distinct completed first-attempt runs of one workflow.")
+        identity = (result["status"], result["change_scope"])
+        if consensus is not None and identity != consensus:
+            return not_run(check_name, "Verified duplicate scope checks disagree on status, metrics or thresholds.")
+        consensus = identity
+        workflow_id = provenance["workflow_id"]
+        run_ids.add(provenance["id"])
+        run_numbers.add(provenance["run_number"])
+        verified.append((provenance["run_number"], provenance["id"], check_id, result))
+    verified.sort(reverse=True)
+    selected = copy.deepcopy(verified[0][3])
+    selected["evidence"] = [
+        f"All {len(verified)} verified scope runs agree; "
+        f"verified run {run_id}, check {check_id}, run number {number}; "
+        f"https://github.com/{repo}/actions/runs/{run_id}"
+        for number, run_id, check_id, _ in verified
+    ]
+    return bounded_result(selected)
 
 def collect_checks(
     repo: str,
@@ -798,12 +1144,22 @@ def collect_checks(
     trusted_base_revision: str | None = None,
     trusted_workflow_ref: str | None = None,
     pull_request_number: int | None = None,
+    no_wait_providers: set[str] | None = None,
+    provider_activation: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     if subject_type != "git-commit":
         raise ValueError("GitHub check collection is git-commit only")
     expected = expected_checks(policy, profiles, catalog, provider_config, operation)
     reviews = expected_reviews(policy, profiles, catalog, provider_config, operation)
     providers = provider_config["providers"]
+    no_wait_providers = set(no_wait_providers or ())
+    unknown = no_wait_providers - providers.keys()
+    if unknown:
+        raise ValueError(f"Unknown no-wait provider(s): {', '.join(sorted(unknown))}")
+    provider_activation = dict(provider_activation or {})
+    if any(key not in providers or value not in {"disabled", "not_configured", "awaiting_manual_run"}
+           for key, value in provider_activation.items()):
+        raise ValueError("Invalid provider activation declaration")
     check_names = set(expected)
     deadline = time.monotonic() + max(0, wait_seconds)
     maximum_attempts = 1 + (max(0, wait_seconds) + 9) // 10
@@ -835,7 +1191,7 @@ def collect_checks(
         refresh(pending)
         pending = {
             name for name in check_names - enumeration_failures
-            if not matching[name]
+            if (not matching[name] and expected[name]["provider_id"] not in no_wait_providers)
             or (len(matching[name]) == 1 and matching[name][0].get("status") != "completed")
         }
         if not pending or time.monotonic() >= deadline or attempts >= maximum_attempts:
@@ -864,10 +1220,18 @@ def collect_checks(
                     "The selected provider check was reported only by applications "
                     f"that do not match the declared app {declared_app!r}.",
                 )
+            elif provider_id in no_wait_providers:
+                result = not_run(
+                    check_name,
+                    "Waiting is disabled for this provider; its check did not report this revision.",
+                )
             else:
                 result = not_run(check_name, "The selected provider check did not report this revision.")
         elif len(matches) > 1:
-            result = not_run(check_name, "Duplicate matching GitHub check names make provider provenance ambiguous.")
+            result = scope_consensus_evidence(
+                repo, revision, token, contract, matches, providers[provider_id]["display_name"],
+                trusted_base_revision, trusted_workflow_ref,
+            )
         else:
             check = matches[0]
             result = proven_check_evidence(
@@ -875,7 +1239,19 @@ def collect_checks(
                 providers[provider_id]["display_name"],
                 trusted_base_revision=trusted_base_revision,
                 trusted_workflow_ref=trusted_workflow_ref,
+                pull_request_number=pull_request_number,
             )
+        # Readiness is supplied by trusted workflow configuration, never inferred
+        # from polling policy. Preserve rejected, ambiguous, pending and real results.
+        activation = provider_activation.get(provider_id)
+        absent = not matches and not wrong_app_only[check_name] and check_name not in enumeration_failures
+        skipped = result.get("reason") == "GitHub check concluded skipped; the provider did not return a passing result."
+        if activation and result.get("status") == "not_run" and (absent or skipped):
+            result["reason"] = {
+                "disabled": "Provider activation: disabled by repository configuration.",
+                "not_configured": "Provider activation: required configuration is absent.",
+                "awaiting_manual_run": "Provider activation: awaiting a manual run for this revision.",
+            }[activation]
         for control_id in contract["control_ids"]:
             results.setdefault(control_id, {})[provider_id] = copy.deepcopy(result)
     review_attempts = 0
@@ -903,6 +1279,7 @@ def collect_checks(
             review_results[key] = result
             if (
                 result["status"] != "passed"
+                and contract["provider_id"] not in no_wait_providers
                 and pull_request_number is not None
                 and time.monotonic() < deadline
                 and review_attempts < maximum_attempts
@@ -931,6 +1308,11 @@ def main() -> int:
     parser.add_argument("--operation", choices=("change", "release"), default="change")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--wait-seconds", type=int, default=0)
+    parser.add_argument(
+        "--no-wait-provider", action="append", default=[], dest="no_wait_providers",
+        metavar="PROVIDER", help="Do not wait for this provider's absent check or review; keep missing evidence visible.",
+    )
+    parser.add_argument("--provider-activation", action="append", default=[], metavar="PROVIDER=STATE")
     parser.add_argument("--pull-request-number", type=int)
     args = parser.parse_args()
     if not args.repo or not args.token:
@@ -944,6 +1326,8 @@ def main() -> int:
             trusted_base_revision=args.trusted_base_revision,
             trusted_workflow_ref=args.trusted_workflow_ref,
             pull_request_number=args.pull_request_number,
+            no_wait_providers=set(args.no_wait_providers),
+            provider_activation=dict(item.split("=", 1) for item in args.provider_activation),
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
