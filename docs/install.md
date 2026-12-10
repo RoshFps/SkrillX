@@ -320,6 +320,9 @@ the original is retained in the staging directory and its recovery path is
 printed. Successful replacements remove the temporary backup. This protection
 is per skill, not a transaction across the whole installation; uncatchable
 termination can leave a staging directory for manual recovery.
+`tooling/tests/test_install_skills_copy.py` exercises this fallback on a copy
+of the runner's `PATH` with `rsync` removed; dangling links already on `PATH`
+are kept as they are, so the suite runs the same on hosted runners.
 
 Source and target roots must not overlap (including aliases resolved through
 existing filesystem links); this is checked before installing any skill.

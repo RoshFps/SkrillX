@@ -196,9 +196,14 @@ provider workflows in parallel
 ```
 
 `proof-scorecard.yml` runs as trusted `pull_request_target` code. It checks
-out executable runtime only from the exact base SHA, sparse-checks out the exact
-PR-head policy/configuration as fixed-path non-symlink data, and never executes
-candidate code with the GitHub token. It waits up to 1,800 seconds, writes paired
+out executable runtime only from the trusted workflow revision, reads the exact
+PR-head `.proof/policy.yaml` as Git object data through
+`.proof/fetch_pr_metadata.py` (no checkout of the candidate tree, so no
+pull-request code reaches the runner), and never executes candidate code with
+the GitHub token. The FOSSA and Snyk workflows check out the pull-request head
+only when `github.event.pull_request.head.repo.full_name == github.repository`,
+written on the checkout step itself, so fork heads never share a job with
+provider credentials. It waits up to 1,800 seconds, writes paired
 timestamped scorecard JSON and Markdown plus timestamped evidence, appends the
 Markdown to the job summary, and uploads `.artifacts/proof` as
 `proof-scorecard-<run-id>`. Both scorecard commands pass
