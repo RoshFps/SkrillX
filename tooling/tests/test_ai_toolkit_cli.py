@@ -355,6 +355,14 @@ class ProvidersSkillsQaTests(CliFixture):
         self.assertTrue((self.home / ".codex" / "skills" / "toolkit-setup" / "SKILL.md").is_file())
         self.assertEqual(run_cli("skills", "install", "--client", "vim", "--target", str(self.target))[0], 2)
 
+    def test_skills_install_defaults_to_configured_clients(self):
+        self.assertEqual(run_cli("init", "--target", str(self.target), "--yes", "--clients", "claude-code")[0], 0)
+        code, out, _ = run_cli("skills", "install", "--skill", "fix-ci", "--target", str(self.target))
+        self.assertEqual(code, 0)
+        self.assertTrue((self.target / ".claude" / "skills" / "fix-ci" / "SKILL.md").is_file())
+        self.assertFalse((self.target / ".agents" / "skills" / "fix-ci").exists())
+        self.assertEqual(config.read_configuration(self.target)["agents"]["clients"], ["claude-code"])
+
     def test_qa_commands(self):
         code, out, _ = run_cli("qa", "--target", str(self.target))
         self.assertEqual(code, 0)
@@ -918,7 +926,7 @@ class ReviewRegressionTests(CliFixture):
     def test_adopting_a_component_installs_for_every_configured_client(self):
         self.assertEqual(self.init("--components", "proof", "--clients", "claude-code")[0], 0)
         self.assertEqual(config.read_configuration(self.target)["agents"]["clients"], ["claude-code"])
-        code, out, _ = run_cli("skills", "install", "--skill", "code-review", "--target", str(self.target))
+        code, out, _ = run_cli("skills", "install", "--skill", "code-review", "--client", "codex", "--target", str(self.target))
         self.assertEqual(code, 0, out)
         self.assertTrue((self.target / ".agents" / "skills" / "code-review" / "SKILL.md").is_file())
         self.assertTrue((self.target / ".claude" / "skills" / "code-review" / "SKILL.md").is_file())
@@ -935,7 +943,7 @@ class ReviewRegressionTests(CliFixture):
 
     def test_qa_bootstrap_adoption_covers_every_configured_client(self):
         self.assertEqual(self.init("--components", "proof", "--clients", "claude-code")[0], 0)
-        code, out, _ = run_cli("qa", "bootstrap", "--target", str(self.target))
+        code, out, _ = run_cli("qa", "bootstrap", "--client", "codex", "--target", str(self.target))
         self.assertEqual(code, 0, out)
         self.assertTrue((self.target / ".agents" / "skills" / "qa-bootstrap" / "SKILL.md").is_file())
         self.assertTrue((self.target / ".claude" / "skills" / "qa-bootstrap" / "SKILL.md").is_file())
@@ -992,14 +1000,14 @@ class ReviewRegressionTests(CliFixture):
         stale.chmod(0o444)
         self.addCleanup(stale.chmod, 0o644)
         lock_before = (self.target / config.LOCK_NAME).read_bytes()
-        code, _, err = run_cli("skills", "refresh", "--skill", "code-review", "--target", str(self.target))
+        code, _, err = run_cli("skills", "refresh", "--skill", "code-review", "--client", "codex", "--target", str(self.target))
         self.assertEqual(code, 2)
         self.assertIn("not writable", err)
         self.assertFalse((self.target / ".agents" / "skills" / "code-review").exists())
         self.assertEqual(stale.read_text(encoding="utf-8"), "stale\n")
         self.assertEqual((self.target / config.LOCK_NAME).read_bytes(), lock_before)
         # A merge leaves that file alone, so it is not gated on it.
-        code, out, _ = run_cli("skills", "install", "--skill", "code-review", "--existing", "merge", "--target", str(self.target))
+        code, out, _ = run_cli("skills", "install", "--skill", "code-review", "--existing", "merge", "--client", "codex", "--target", str(self.target))
         self.assertEqual(code, 0, out)
         self.assertEqual(stale.read_text(encoding="utf-8"), "stale\n")
         self.assertTrue((self.target / ".agents" / "skills" / "code-review" / "SKILL.md").is_file())

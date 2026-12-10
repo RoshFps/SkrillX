@@ -224,6 +224,9 @@ python3 skrillx.pyz qa status
 python3 skrillx.pyz qa bootstrap --client claude-code
 ```
 
+Without `--client`, `skills install` and `qa bootstrap` use the clients recorded in
+`toolkit.toml`, or `codex` when the repository has no configuration yet.
+
 Skills have one canonical source under `skills/` and are copied to
 client-specific locations: `.agents/skills` (Codex) and `.claude/skills`
 (Claude Code) in the project, or the clients' user directories with `--user`.

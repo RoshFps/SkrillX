@@ -20,8 +20,7 @@ def path_without_rsync(directory):
             continue
         for name in os.listdir(entry):
             link = bin_dir / name
-            # lexists: a dangling symlink already on PATH (seen on hosted runners)
-            # must still count as taken, or symlink_to raises FileExistsError.
+            # lexists: a dangling symlink on PATH (seen on GitHub runners) still occupies the name.
             if name != "rsync" and not os.path.lexists(link):
                 link.symlink_to(Path(entry) / name)
     return str(bin_dir)

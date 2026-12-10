@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .runtime import head_revision, load_json
+from .skills import canonical_skills
 
 # Repair skill -> capabilities whose failed authoritative result it addresses.
 # Capability ids are policy vocabulary, not credentials; only names appear here.
@@ -95,6 +96,17 @@ def group_controls(card: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     return groups
 
 
+def skill_install_hint(skill: str) -> str:
+    """How to install the suggested skills; init installs only the starter set."""
+    shipped = set(canonical_skills())
+    names = [skill, *(name.strip() for name in REVIEW_SKILLS.get(skill, "").split(","))]
+    installable = [name for name in dict.fromkeys(names) if name in shipped]
+    if not installable:
+        return ""
+    flags = " ".join(f"--skill {name}" for name in installable)
+    return f" If they are not installed: `skrillx skills install {flags}`."
+
+
 def next_action(row: dict[str, Any]) -> str:
     control_id = row.get("id", "")
     status = row.get("authoritative_evidence_status", "missing")
@@ -104,7 +116,10 @@ def next_action(row: dict[str, Any]) -> str:
     if status == "failed":
         skill = REPAIR_SKILLS.get(control_id)
         if skill:
-            return f"Run the `{skill}` skill with this finding attached (review skills today: {REVIEW_SKILLS.get(skill, skill)})."
+            return (
+                f"Run the `{skill}` skill with this finding attached (review skills today: "
+                f"{REVIEW_SKILLS.get(skill, skill)}).{skill_install_hint(skill)}"
+            )
         return f"Investigate the {provider} result and fix the underlying problem."
     code = reason_code(reason)
     if code:

@@ -36,6 +36,14 @@ WORKFLOW_SIGNATURES = {
     "dependency-review": ("actions/dependency-review-action",),
 }
 
+# Scanners that Proof runs in its own installed workflow. An existing workflow
+# that runs the same scanner duplicates the work; Proof cannot reuse it because
+# its evidence is bound to the installed workflow's check name.
+PROOF_SCAN_WORKFLOWS = {
+    "gitleaks": ".github/workflows/gitleaks.yml",
+    "semgrep": ".github/workflows/semgrep-ce.yml",
+}
+
 PROVIDER_CONFIG_FILES = {
     "sonarqube": ("sonar-project.properties",),
     "snyk": (".snyk",),
@@ -241,6 +249,54 @@ def detect_workflows(target: Path) -> list[dict[str, Any]]:
     return rows
 
 
+# Commands an existing workflow already runs, recognized by their leading words.
+# Used only for capabilities no language detector proposed (for example shell,
+# Docker, or infrastructure repositories), and only from single-line run: steps.
+CI_COMMAND_PREFIXES = {
+    "format-and-lint": (
+        "shellcheck", "yamllint", "hadolint", "actionlint", "shfmt", "markdownlint",
+        "markdownlint-cli2", "tflint", "terraform fmt", "terraform validate",
+        "ruff", "flake8", "black --check", "eslint", "prettier --check",
+    ),
+    "build": ("docker build", "docker buildx build", "docker compose build", "make", "go build", "cargo build"),
+    "unit-tests": ("bats", "go test", "cargo test", "make test"),
+}
+RUN_LINE = re.compile(r"^\s*(?:-\s+)?run:\s*(?P<command>[^|>\s].*?)\s*$")
+
+
+def _ci_capability(command: str) -> str | None:
+    if "${{" in command:
+        return None  # depends on workflow expressions that do not exist locally
+    for capability in ("unit-tests", "format-and-lint", "build"):
+        for prefix in CI_COMMAND_PREFIXES[capability]:
+            if command == prefix or command.startswith(prefix + " "):
+                return capability
+    return None
+
+
+def detect_ci_commands(target: Path, workflows: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
+    """Propose commands from what the repository's own workflows already run."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    for workflow in workflows:
+        if workflow["installer_owned"]:
+            continue
+        for line in _read_text(target / workflow["path"]).splitlines():
+            match = RUN_LINE.match(line)
+            if not match:
+                continue
+            command = match["command"].strip().strip("'\"")
+            capability = _ci_capability(command)
+            if capability and all(command != seen for seen, _ in found.get(capability, [])):
+                found.setdefault(capability, []).append((command, workflow["path"]))
+    return {
+        capability: {
+            "command": " && ".join(command for command, _ in rows),
+            "source": "existing workflow " + ", ".join(dict.fromkeys(path for _, path in rows)),
+        }
+        for capability, rows in found.items()
+    }
+
+
 def detect_provider_configuration(target: Path) -> dict[str, list[str]]:
     return {
         provider: [name for name in names if (target / name).exists()]
@@ -296,6 +352,8 @@ def discover(target: Path, environment: dict[str, str] | None = None) -> dict[st
                 # chained; a failure in either one fails the capability.
                 commands[capability] = {"command": f"{previous['command']} && {command['command']}",
                                         "source": f"{previous['source']}; {command['source']}"}
+    for capability, command in detect_ci_commands(target, detect_workflows(target)).items():
+        commands.setdefault(capability, command)
     if languages:
         commands["codeql-languages"] = _command(",".join(row["codeql_language"] for row in languages), "detected languages")
     return {
@@ -316,6 +374,8 @@ def existing_integrations(discovery: dict[str, Any]) -> dict[str, list[str]]:
     """Integrations already present, keyed by provider, with the files that show them."""
     found: dict[str, list[str]] = {}
     for workflow in discovery.get("workflows", []):
+        if workflow.get("installer_owned"):
+            continue  # Proof's own workflows are not pre-existing integrations.
         for integration in workflow.get("integrations", []):
             found.setdefault(integration, []).append(workflow["path"])
     for provider, files in discovery.get("provider_configuration", {}).items():
@@ -329,7 +389,8 @@ def render(discovery: dict[str, Any]) -> str:
         for row in discovery["languages"]:
             lines.append(f"- {row['language']} ({row['package_manager']}): {', '.join(row['markers'])}")
     else:
-        lines.append("- No Python or Node project markers found; commands must be supplied manually.")
+        found = "commands below come from your existing workflows" if discovery["commands"] else "commands must be supplied manually"
+        lines.append(f"- No Python or Node project markers found; {found}.")
     if discovery["commands"]:
         lines.append("Proposed repository variables (never committed; set with gh or in repository settings):")
         for capability, row in sorted(discovery["commands"].items()):
@@ -339,9 +400,16 @@ def render(discovery: dict[str, Any]) -> str:
             lines.append(f"Note: {note}")
     integrations = existing_integrations(discovery)
     if integrations:
-        lines.append("Existing integrations (will not be duplicated):")
+        lines.append("Existing integrations:")
         for provider, files in sorted(integrations.items()):
             lines.append(f"  {provider}: {', '.join(sorted(set(files)))}")
+        overlaps = sorted(provider for provider in integrations if provider in PROOF_SCAN_WORKFLOWS)
+        for provider in overlaps:
+            lines.append(
+                f"Note: Proof installs its own {PROOF_SCAN_WORKFLOWS[provider]} because Proof only accepts "
+                f"evidence from that workflow; once it runs, you can remove the duplicate {provider} scan "
+                "from your existing workflow."
+            )
     workflows = [row for row in discovery["workflows"] if not row["installer_owned"]]
     if workflows:
         lines.append("Existing workflows not owned by the installer: " + ", ".join(row["path"] for row in workflows))
