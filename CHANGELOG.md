@@ -8,6 +8,20 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+- Upgrade the published PR scorecard. It lists all 33 built-in checks near the
+  top, grouped as selected, available to adopt and relevant later. Each check
+  shows its configured provider, links to that provider's configuration and
+  latest run at the evaluated revision, and uses clearer statuses (selected
+  versus advisory, passed, failed, unverified) with zero counts hidden. Missing
+  or ambiguous evidence gets a fixed explanation of what to check next, never
+  free-form text from the run. The page warns when the published snapshot is
+  older than the latest run and offers a refresh.
+- The scorecard collector no longer waits for providers that are switched off
+  (`SNYK_CODE_ENABLED`, `SNYK_OPEN_SOURCE_ENABLED`, `FOSSA_ENABLED` set to
+  `false`, no `SONAR_HOST_URL` or `AI_REVIEW_COMMAND`), records why they have
+  no result, and reconciles repeated PR-size evidence for the same revision.
+  The scorecard workflow keeps the `workflow_run` trigger.
+
 - Move Proof Scorecard, PR Metadata and PR Change Scope off `pull_request_target`,
   which GitHub now blocks in public repositories by default. A new
   `Proof PR Trigger` workflow (`pull_request`, no permissions, no secrets, no

@@ -146,6 +146,7 @@ def _result_breakdown(document: dict[str, Any]) -> dict[str, Any]:
     counts = {mode: dict.fromkeys(("passed", "failed", "blocked", "unverified"), 0)
               for mode in ("enforced", "advisory")}
     seen = set()
+    inactive = 0
     for row in rows:
         if not isinstance(row, dict):
             return unavailable
@@ -154,6 +155,7 @@ def _result_breakdown(document: dict[str, Any]) -> dict[str, Any]:
             return unavailable
         seen.add(control_id)
         if mode == "not_activated":
+            inactive += 1
             continue
         if not isinstance(mode, str) or mode not in counts:
             return unavailable
@@ -166,7 +168,7 @@ def _result_breakdown(document: dict[str, Any]) -> dict[str, Any]:
         if values["passed"] != expected["passed"] or sum(values.values()) != expected["total"]:
             return unavailable
     overall = {key: sum(values[key] for values in counts.values()) for key in counts["enforced"]}
-    return {"availability": "available", "overall": overall, **counts}
+    return {"availability": "available", "overall": overall, "inactive": inactive, **counts}
 
 
 # Public display allowlist: never use artifact-supplied names, reasons, or URLs.
@@ -206,14 +208,159 @@ PUBLIC_CONTROLS = (
     ('dynamic-application-security', 'Dynamic Application Security', 'Detect vulnerabilities in a running application', 'Release & runtime'),
     ('runtime-assurance', 'Runtime Assurance', 'Verify runtime security and operational safeguards', 'Release & runtime'),
  )
+# Publish built-in identities only; custom configuration labels stay in the source report.
+PUBLIC_PROVIDERS = {'trivy-repository-vulnerabilities': ('Trivy Repository Dependencies', ('dependency-vulnerability',)),
+ 'trivy-repository-iac': ('Trivy Repository IaC', ('iac-misconfiguration',)), 'repository-validator': ('Repository Validators',
+                          ('repository-validation', 'documentation-validation', 'repository-ground-truth')),
+ 'repository-change-scope': ('PR Size / Files & LOC', ('change-scope',)),
+ 'repository-pr-metadata': ('Repository PR Metadata', ('pr-metadata',)),
+ 'repository-format-and-lint': ('Repository Format and Lint Command', ('format-and-lint',)),
+ 'repository-migration-validation': ('Repository Migration Validation Command', ('migration-validation',)),
+ 'repository-build': ('Repository Build Command', ('build',)),
+ 'repository-unit-tests': ('Repository Unit Test Command', ('unit-tests',)),
+ 'repository-changed-code-coverage': ('Repository Changed Code Coverage Command', ('changed-code-coverage',)),
+ 'semgrep-ce': ('Semgrep Community Edition', ('custom-static-analysis',)),
+ 'gitleaks': ('Gitleaks CLI', ('secret-detection',)),
+ 'github-codeql': ('GitHub CodeQL', ('deep-sast',)),
+ 'github-codeql-default-setup': ('GitHub CodeQL default setup', ('deep-sast',)),
+ 'github-dependency-review': ('GitHub Dependency Review', ('dependency-change-review',)),
+ 'github-secret-protection': ('GitHub Secret Protection', ('platform-secret-protection',)),
+ 'github-dependabot': ('GitHub Dependabot', ('dependency-remediation',)),
+ 'github-artifact-attestations': ('GitHub Artifact Attestations', ('artifact-provenance',)),
+ 'sonarqube': ('SonarQube', ('static-quality', 'changed-code-coverage')),
+ 'qa-bootstrap-workflow': ('QA Bootstrap Workflow', ('functional-qa',)),
+ 'snyk-code': ('Snyk Code', ('deep-sast',)),
+ 'snyk-open-source': ('Snyk Open Source', ('dependency-vulnerability',)),
+ 'semgrep-app': ('Semgrep App', ('custom-static-analysis', 'deep-sast')),
+ 'fossa': ('FOSSA', ('dependency-vulnerability', 'license-compliance')),
+ 'ai-engineering-adapter': ('AI Engineering Review Adapter', ('ai-engineering-review',)),
+ 'codex-github-review': ('Codex Code Review', ('ai-engineering-review',)),
+ 'ai-qa-adapter': ('AI QA Review Adapter', ('ai-qa-review',)),
+ 'ai-security-adapter': ('AI Security Review Adapter', ('ai-security-review',)),
+ 'ai-repository-standards-adapter': ('AI Repository Standards Review Adapter',
+                                     ('ai-repository-standards-review',)),
+ 'repository-soak': ('Repository Soak Command', ('runtime-soak',))}
+
+
+LIFECYCLE_PROVIDERS = {
+    "iac-misconfiguration": ("trivy-iac-config", "Trivy IaC Configuration", "git-commit"),
+    "container-vulnerability": ("trivy-container-image", "Trivy Container Image", "artifact"),
+    "artifact-sbom": ("trivy-artifact-sbom", "Trivy Artifact SBOM", "artifact"),
+    "artifact-vulnerability": ("trivy-artifact-sbom-scan", "Trivy Artifact Vulnerabilities", "artifact"),
+    "artifact-provenance": ("github-artifact-attestations", "GitHub Artifact Attestations", "artifact"),
+    "deployment-policy": ("repository-deployment-policy", "Verification Deployment Policy", "environment"),
+    "dynamic-application-security": ("zap-baseline-local", "OWASP ZAP Local Baseline", "environment"),
+    "runtime-assurance": ("repository-runtime-assurance", "Verification Runtime Assurance", "environment"),
+    "runtime-soak": ("repository-soak", "Repository Soak Command", "environment"),
+}
+for _control, (_provider, _name, _kind) in LIFECYCLE_PROVIDERS.items():
+    PUBLIC_PROVIDERS[_provider] = (_name, [_control])
+
+
+
+def _is_manual_lifecycle(row: dict[str, Any]) -> bool:
+    # Provider labels here are already projected through the built-in allowlist.
+    return row["id"] in LIFECYCLE_PROVIDERS and row.get("provider") != "Trivy Repository IaC"
+
+def _lifecycle_context(document: dict[str, Any], repository: str | None) -> dict[str, str]:
+    """Validate the collector projection again before labeling typed public outcomes."""
+    binding = document.get("lifecycle_verification")
+    if binding is None:
+        for row in (document.get("controls") or []):
+            if not isinstance(row, dict):
+                continue
+            contract = LIFECYCLE_PROVIDERS.get(row.get("id"))
+            if (contract and contract[2] != "git-commit" and row.get("effective_mode") in {"advisory", "enforced"}
+                    and (row.get("authoritative_provider") or {}).get("id") == contract[0]):
+                raise ValueError("active lifecycle result lacks verification context")
+        return {}
+    if not isinstance(binding, dict) or set(binding) != {"version", "scope", "provenance_verified", "context", "subjects"}:
+        raise ValueError("invalid lifecycle verification binding")
+    if type(binding["version"]) is not int or binding["version"] != 1 or binding["scope"] != "verification" or type(binding["provenance_verified"]) is not bool:
+        raise ValueError("invalid lifecycle verification scope")
+    if _result_breakdown(document)["availability"] != "available":
+        raise ValueError("lifecycle scorecard control counts are inconsistent")
+    context = binding["context"]
+    if not isinstance(context, dict) or set(context) != {"repository", "pull_request_number", "head_sha", "base_sha", "run_id", "run_attempt", "workflow_sha", "artifact_kind", "environment_scope"}:
+        raise ValueError("invalid lifecycle context")
+    if (not isinstance(context["repository"], str)
+            or re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", context["repository"]) is None
+            or (repository is not None and context["repository"] != repository)
+            or context["head_sha"] != document["subject"]["revision"]
+            or not isinstance(context["base_sha"], str) or not REVISION_PATTERN.fullmatch(context["base_sha"])
+            or type(context["pull_request_number"]) is not int or context["pull_request_number"] < 1
+            or context["artifact_kind"] != "verification-fixture" or context["environment_scope"] != "verification"):
+        raise ValueError("lifecycle context does not match the scorecard")
+    verified = binding["provenance_verified"]
+    if verified:
+        if (type(context["run_id"]) is not int or context["run_id"] < 1
+                or type(context["run_attempt"]) is not int or context["run_attempt"] != 1
+                or not isinstance(context["workflow_sha"], str) or not REVISION_PATTERN.fullmatch(context["workflow_sha"])):
+            raise ValueError("invalid verified lifecycle run")
+    elif any(context[key] is not None for key in ("run_id", "run_attempt", "workflow_sha")):
+        raise ValueError("unverified lifecycle context cannot assert a run")
+    subjects = binding["subjects"]
+    if not isinstance(subjects, dict) or set(subjects) != {"artifact", "environment"}:
+        raise ValueError("invalid lifecycle subjects")
+    for kind, subject in subjects.items():
+        if not isinstance(subject, dict) or set(subject) != {"type", "revision"} or subject["type"] != kind:
+            raise ValueError("invalid lifecycle subject binding")
+        revision = subject["revision"]
+        if not isinstance(revision, str) or (re.fullmatch(r"sha256:[0-9a-f]{64}", revision) is None if verified else revision != "unavailable:" + context["head_sha"]):
+            raise ValueError("invalid lifecycle subject identity")
+        if subject not in document.get("companion_subjects", []):
+            raise ValueError("lifecycle subject was not evaluated")
+    labels = {}
+    for row in document["controls"]:
+        contract = LIFECYCLE_PROVIDERS.get(row.get("id"))
+        if not contract or row.get("effective_mode") not in {"advisory", "enforced"}:
+            continue
+        provider, _, kind = contract
+        if not isinstance(row.get("authoritative_provider"), dict):
+            raise ValueError("invalid lifecycle authoritative provider")
+        if row["authoritative_provider"].get("id") != provider:
+            continue
+        result = row.get("authoritative_result")
+        if not isinstance(result, dict) or result.get("status") != row.get("evidence_status"):
+            raise ValueError("lifecycle authoritative result mismatch")
+        if not verified and row.get("evidence_status") != "no_result":
+            raise ValueError("unverified lifecycle result cannot pass or fail")
+        expected_subject = document["subject"] if kind == "git-commit" else subjects[kind]
+        if row.get("evidence_subject") != kind or row.get("evidence_revision") != expected_subject["revision"]:
+            raise ValueError("lifecycle result subject binding mismatch")
+        if kind != "git-commit":
+            labels[row["id"]] = "Verification artifact" if kind == "artifact" else "Verification environment"
+    return labels
+
+
 _CONTROL_RESULTS = {
     "passed": ("Passed", "good"), "failed": ("Failed", "danger"),
-    "blocked": ("Blocked", "caution"), "no_result": ("Unverified", "neutral"),
+    "blocked": ("Blocked", "caution"), "no_result": ("Unable to verify", "neutral"),
     "not_activated": ("Not activated", "neutral"),
     "not_reported": ("Not reported", "neutral"),
 }
 _CONTROL_MODES = {"enforced": "Enforced", "advisory": "Advisory",
                   "not_activated": "Not activated", "not_reported": "Not reported"}
+
+
+# Built-in catalog stages outside a pull-request development evaluation.
+# Never derive scope from a producer result: selected failures remain selected.
+_LATER_STAGES = {
+    "artifact-provenance": "Release", "container-vulnerability": "Release",
+    "artifact-sbom": "Release", "artifact-vulnerability": "Release",
+    "runtime-soak": "Pre-release", "deployment-policy": "Deployment",
+    "dynamic-application-security": "Post-deployment", "runtime-assurance": "Runtime",
+}
+
+
+def _selection_group(row: dict[str, Any]) -> str:
+    if row["mode"] in {"advisory", "enforced"}:
+        return "selected"
+    if row.get("separate_subject"):
+        return "evaluation-context"
+    if row["status"] != "not_activated":
+        return "unknown"
+    return "relevant-later" if row["id"] in _LATER_STAGES else "available-to-adopt"
 
 
 _REVIEW_FINDING_METRICS = 'Findings by severity (P0 to P3); unresolved P0/P1 findings'
@@ -553,8 +700,124 @@ def _pr_metadata_summary(detail: dict[str, Any]) -> str | None:
     return f"{title} the required format · {required - detail['missing_sections']:,} of {required:,} required {noun} present"
 
 
-def _control_details(document: dict[str, Any]) -> list[dict[str, Any]]:
-    """Project enum-only results for known controls; fail closed on bad totals."""
+def _provider_label(control_id: str, row: dict[str, Any]) -> str:
+    """Project selection without publishing arbitrary provider configuration."""
+    explicit = "configured_provider" in row
+    provider = row.get("configured_provider", row.get("authoritative_provider"))
+    if provider is None:
+        # Legacy inactive rows omitted selection; absence is not proof of no configuration.
+        if explicit and row.get("effective_mode") == "not_activated" and row.get("authoritative_provider") is None:
+            return "Not configured"
+        return "Not reported"
+    if (not isinstance(provider, dict) or set(provider) != {"id", "display_name"}
+            or not isinstance(provider["id"], str) or len(provider["id"]) > 100
+            or re.fullmatch(r"[a-z][a-z0-9-]*", provider["id"]) is None
+            or not isinstance(provider["display_name"], str)
+            or not provider["display_name"].strip() or len(provider["display_name"]) > 200):
+        return "Not reported"
+    authority = row.get("authoritative_provider")
+    if explicit and authority is not None and (
+            not isinstance(authority, dict) or authority.get("id") != provider["id"]):
+        return "Not reported"
+    builtin = PUBLIC_PROVIDERS.get(provider["id"])
+    if builtin is None:
+        return "Configured provider (see source report)"
+    name, capabilities = builtin
+    return name if control_id in capabilities else "Not reported"
+
+
+def _provider_links(row: dict[str, Any], label: str, repository: str | None,
+                    revision: str) -> dict[str, str | None]:
+    """Publish only repository-bound configuration and authoritative run locations."""
+    links: dict[str, str | None] = {"provider_config_url": None, "provider_run_url": None}
+    if repository is None or label == "Not reported":
+        return links
+    links["provider_config_url"] = f"https://github.com/{repository}/blob/{revision}/.proof/providers.yaml"
+    selected = row.get("configured_provider", row.get("authoritative_provider"))
+    authority, result = row.get("authoritative_provider"), row.get("authoritative_result")
+    if (row.get("effective_mode") not in {"advisory", "enforced"}
+            or not isinstance(selected, dict) or selected.get("id") not in PUBLIC_PROVIDERS
+            or not isinstance(authority, dict) or authority.get("id") != selected["id"]
+            or not isinstance(result, dict)
+            or ("no_result" if result.get("status") == "not_run" else result.get("status")) != row.get("evidence_status")):
+        return links
+    evidence = result.get("evidence")
+    if not isinstance(evidence, list) or len(evidence) > 100:
+        return links
+    # Match the entire URL, never URL-decode or strip characters from untrusted evidence.
+    url_pattern = (rf"https://github\.com/{re.escape(repository)}/"
+                   r"(?:actions/runs/[1-9][0-9]{0,19}(?:/attempts/[1-9][0-9]{0,19})?(?:/job/[1-9][0-9]{0,19})?|runs/[1-9][0-9]{0,19})")
+    for item in evidence:
+        if not isinstance(item, str) or len(item) > 2000 or not item.isascii() or any(ord(c) < 32 or ord(c) == 127 for c in item):
+            continue
+        # Check conclusions, artifact markers and synthesized summaries precede the URL.
+        # Only the final canonical URL is projected; the prefix is never public.
+        match = re.fullmatch(r".{1,1900}(?:: |; )(" + url_pattern + r")", item)
+        if match:
+            links["provider_run_url"] = match.group(1)
+            break
+    return links
+
+
+# Map only exact collector conditions to public language. Raw reasons remain private.
+_PUBLIC_REASONS = {
+    "Provider activation: disabled by repository configuration.": (
+        "disabled", "The provider is explicitly disabled in repository configuration. Policy mode is unchanged; enable the provider to obtain evidence."),
+    "Provider activation: required configuration is absent.": (
+        "not_configured", "Required provider configuration is absent. Configure the provider before requesting evidence; advisory selection alone does not configure it."),
+    "Provider activation: awaiting a manual run for this revision.": (
+        "awaiting_manual_run", "No manual producer run reported this revision. Start the optional manual workflow and publish its evidence."),
+    "Duplicate matching GitHub check names make provider provenance ambiguous.": (
+        "ambiguous_producer", "Multiple matching producer checks were found for this revision. "
+        "Unambiguous evidence provenance is missing. Inspect the duplicate CI runs and collect a fresh snapshot; "
+        "the collector does not choose a passing result from ambiguous matches."),
+    "Lifecycle evidence unavailable: Lifecycle run is absent or ambiguous for this PR revision": (
+        "lifecycle_run_missing_or_ambiguous", "No unique manual lifecycle run was found for this PR revision. "
+        "Run manual Proof Lifecycle for this revision and collect its signed evidence."),
+    "Lifecycle evidence unavailable: PR/head/base identity differs": (
+        "pr_context_mismatch", "Evidence rejected: the PR is not open or its head/base context does not match the lifecycle requirements. "
+        "Use a matching open PR to run manual Proof Lifecycle for the evaluated revision."),
+    "Waiting is disabled for this provider; its check did not report this revision.": (
+        "provider_not_reported_no_wait", "No provider result was reported for this revision, and collection was configured "
+        "not to wait for this provider. Inspect its workflow activation and skipped runs."),
+    "The selected provider check did not report this revision.": (
+        "provider_not_reported", "No provider result was reported for this revision. Inspect the producer workflow and its evidence publication."),
+    "The artifact-backed check has not completed.": (
+        "producer_pending", "The evidence-producing check had not completed when this snapshot was collected."),
+    "Complete GitHub check-run enumeration could not be proven.": (
+        "collection_unavailable", "The collector could not obtain a complete check listing. Inspect its API access and retry collection."),
+}
+
+
+def _public_diagnostic(row: dict[str, Any]) -> dict[str, str] | None:
+    result = row.get("authoritative_result")
+    provider = row.get("authoritative_provider")
+    if not isinstance(result, dict) or not isinstance(provider, dict):
+        return None
+    contract = PUBLIC_PROVIDERS.get(provider.get("id")) if isinstance(provider.get("id"), str) else None
+    if not contract or row.get("id") not in contract[1]:
+        return None
+    status = "no_result" if result.get("status") == "not_run" else result.get("status")
+    if status != row.get("evidence_status"):
+        return None
+    if status == "no_result":
+        reason = result.get("reason")
+        known = _PUBLIC_REASONS.get(reason) if isinstance(reason, str) else None
+        if known:
+            return {"code": known[0], "message": known[1]}
+        execution = _execution_details(row)
+        if execution.get("conclusion") == "skipped":
+            return {"code": "producer_skipped", "message": "The producer was skipped for this revision; no passing evidence was supplied."}
+    if row.get("id") == "pr-metadata" and status == "failed":
+        evidence = result.get("evidence")
+        if isinstance(evidence, list) and "Pull-request body is missing required marker: ## Verification" in evidence:
+            return {"code": "missing_verification_section", "message": "Missing required PR body section: ## Verification. Update the PR description and collect a fresh metadata result."}
+    return None
+
+
+def _control_details(document: dict[str, Any], repository: str | None = None) -> list[dict[str, Any]]:
+    """Project bounded results for known controls; fail closed on bad totals."""
+    labels = _lifecycle_context(document, repository)
     consistent = _result_breakdown(document)["availability"] == "available"
     rows = {row["id"]: row for row in document["controls"]} if consistent else {}
     details = []
@@ -565,13 +828,32 @@ def _control_details(document: dict[str, Any]) -> list[dict[str, Any]]:
         # Only the allowlisted pull-request subject is published; anything else stays plain not activated.
         separate = (valid and mode == "not_activated" and row.get("inactive_reason") == "other_subject"
                     and row.get("evidence_subject") == "pull-request")
+        provider = _provider_label(control_id, row) if valid else "Not reported"
+        links = _provider_links(row, provider, repository, document.get("subject", {}).get("revision", ""))
+        binding = document.get("lifecycle_verification")
+        contract = LIFECYCLE_PROVIDERS.get(control_id)
+        if binding and contract and (row.get("authoritative_provider") or {}).get("id") == contract[0]:
+            context = binding["context"]
+            links["provider_run_url"] = (
+                f"https://github.com/{context['repository']}/actions/runs/{context['run_id']}/attempts/{context['run_attempt']}"
+                if binding["provenance_verified"] else None
+            )
         details.append({"id": control_id, "name": name, "purpose": purpose, "group": group,
                         "mode": mode if valid else "not_reported",
                         "status": status if valid else "not_reported",
                         "separate_subject": "pull-request" if separate else None,
+                        "diagnostic": _public_diagnostic(row) if valid else None,
+                        "evaluation_scope": "manual-lifecycle" if _is_manual_lifecycle({"id": control_id, "provider": provider}) else "pull-request",
+                        "provider": provider,
+                        "verification_scope": labels.get(control_id),
+                        **links,
                         "execution": _execution_details(row) if valid else {"availability": "unavailable"},
                         "measurements": _measurements(control_id, row) if valid else {"availability": "unavailable"},
                         "detail": _pr_metadata_detail(control_id, row) if valid else {"availability": "unavailable"}})
+    for detail in details:
+        detail["activation"] = _activation_state(detail)
+        detail["selection_group"] = _selection_group(detail)
+        detail["relevant_stage"] = _LATER_STAGES.get(detail["id"], "Pull-request development")
     return details
 
 
@@ -582,14 +864,97 @@ _SEPARATE_NOTE = ("Policy activates this check on the pull request itself, becau
 
 
 def _result_label(row: dict[str, Any]) -> tuple[str, str]:
-    return _SEPARATE_RESULT if row.get("separate_subject") else _CONTROL_RESULTS[row["status"]]
+    if row.get("separate_subject"):
+        return _SEPARATE_RESULT
+    if row["status"] == "not_activated":
+        return ("Relevant later" if _selection_group(row) == "relevant-later" else "Available to adopt"), "neutral"
+    if row["status"] == "no_result":
+        label = {"not_configured": "Not configured", "disabled": "Disabled",
+                 "awaiting_manual_run": "Awaiting manual run"}.get(_activation_state(row))
+        if label:
+            return label, "neutral"
+    return _CONTROL_RESULTS[row["status"]]
+
+
+def _activation_state(row: dict[str, Any]) -> str:
+    code = (row.get("diagnostic") or {}).get("code")
+    if row["status"] == "no_result":
+        if code in {"not_configured", "disabled", "awaiting_manual_run"}:
+            return code
+        return "unverified"
+    return "reported" if row["status"] in {"passed", "failed", "blocked"} else row["status"]
+
+
+def _activation_summary(controls: list[dict[str, Any]]) -> str:
+    labels = {"not_configured": "Not configured", "disabled": "Disabled",
+              "awaiting_manual_run": "Awaiting manual run", "unverified": "Unable to verify"}
+    counts = {key: sum(_activation_state(row) == key for row in controls) for key in labels}
+    return "Built-in activation and evidence availability: " + (" · ".join(f"{label}: {counts[key]}" for key, label in labels.items() if counts[key]) or "No unavailable evidence reported") + ". Advisory is a policy mode, independent of provider activation. These categories split unavailable evidence for built-in checks; none counts as passed."
+
+
+def _unverified_note(row: dict[str, Any]) -> str:
+    """Publish trusted guidance, never free-form reasons from candidate artifacts."""
+    diagnostic = row.get("diagnostic")
+    if diagnostic:
+        return diagnostic["message"] + " This is not a passing result."
+    control_id = row["id"]
+    if _is_manual_lifecycle(row):
+        kind = LIFECYCLE_PROVIDERS[control_id][2]
+        subject = {"git-commit": "evaluated commit", "artifact": "verification artifact",
+                   "environment": "verification environment"}[kind]
+        guidance = (f"Missing: usable {row['name']} evidence bound to the {subject}. "
+                    "Run the manual Proof Lifecycle verification for this PR revision and inspect its producer result, "
+                    "required inputs, and evidence publication. Enabling the workflow alone does not supply evidence.")
+    elif control_id == "dependency-vulnerability":
+        guidance = ("Missing: a usable dependency scan result for this revision. Check the selected provider's workflow "
+                    "for missing credentials, unsupported dependency inputs, fork credential withholding, or skipped execution; "
+                    "then run the provider and publish its evidence.")
+    elif control_id == "functional-qa":
+        guidance = ("Missing: a QA report for this revision. Configure and run the repository-owned QA producer manually "
+                    "and publish its evidence. Selecting advisory mode does not run QA or polyglot tests.")
+    elif control_id.startswith("ai-"):
+        guidance = ("Missing: a result from the selected AI reviewer for this revision. Configure or request that reviewer "
+                    "and publish its exact-revision review evidence. Advisory selection does not configure credentials or invoke a model.")
+    elif control_id == "dependency-remediation":
+        guidance = ("Missing: verified Dependabot settings evidence for this revision. Check Dependabot Verification and "
+                    "whether SECURITY_SETTINGS_TOKEN can read vulnerability alerts and automated security fix settings. "
+                    "Dependabot may already be enabled even when its verification evidence is missing.")
+    else:
+        guidance = ("Missing: a usable producer result for this evaluated revision. Open the source CI run to check "
+                    "whether the producer ran, has its required configuration, and published revision-bound evidence.")
+    return guidance + " This snapshot does not establish the exact cause. This is not a passing result."
 
 
 def _controls_markdown(controls: list[dict[str, Any]]) -> str:
-    lines = ["## Individual checks", "", "Every built-in catalog check is listed. Not reported means this snapshot has no validated row; it does not imply disabled or passed.", "",
-             "| Check | ID | Mode | Result | Purpose |", "| --- | --- | --- | --- | --- |"]
-    for row in controls:
-        lines.append(f"| {row['name']} | `{row['id']}` | {_CONTROL_MODES[row['mode']]} | {_result_label(row)[0]} | {row['purpose']} |")
+    lines = ["## Checks by stage", "", _activation_summary(controls), "",
+             "Only policy-selected checks for the evaluated stage enter the score. Unselected tools are adoption options, not failures.", ""]
+    for group, heading in (("selected", "Selected checks"), ("available-to-adopt", "Tools available to adopt"),
+                           ("relevant-later", "Checks relevant later"), ("evaluation-context", "Other evaluation context"),
+                           ("unknown", "Selection unknown")):
+        members = [row for row in controls if _selection_group(row) == group]
+        if not members:
+            continue
+        lines += ["### " + heading, "", "| Check | ID | Provider | Mode | Result | Purpose |",
+                  "| --- | --- | --- | --- | --- | --- |"]
+        for row in members:
+            provider = row["provider"]
+            if row.get("provider_config_url"):
+                provider = f"[{provider}]({row['provider_config_url']})"
+            if row.get("provider_run_url"):
+                provider += f" · [Latest reported run]({row['provider_run_url']})"
+            mode = "—" if row["mode"] in _INACTIVE_STATUSES else _CONTROL_MODES[row["mode"]]
+            lines.append(f"| {row['name']} | `{row['id']}` | {provider} | {mode} | {_result_label(row)[0]} | {row['purpose']} |")
+        if group in {"available-to-adopt", "relevant-later"}:
+            lines += ["", "Excluded from this stage's score. Adopt when useful: add the producer workflow, configure its inputs, then select Advisory in .proof/policy.yaml. Manual workflows remain manual.", ""]
+            lines += [f"- {row['name']}: useful during {_LATER_STAGES.get(row['id'], 'pull-request development')}." for row in members]
+    failures = [row for row in controls if row["status"] == "failed" and row.get("diagnostic")]
+    if failures:
+        lines += ["", "### Failure details", ""]
+        lines += [f"- {row['name']}: {row['diagnostic']['message']}" for row in failures]
+    unverified = [row for row in controls if row["status"] == "no_result"]
+    if unverified:
+        lines += ["", "### Missing verification evidence", ""]
+        lines += [f"- {row['name']}: {_unverified_note(row)}" for row in unverified]
     measured = [(row["name"], _measurement_summary(row["measurements"]), row["measurements"]) for row in controls]
     measured = [(name, summary, values) for name, summary, values in measured if summary]
     if measured:
@@ -628,7 +993,7 @@ def _check_target(control_id: str) -> str:
 
 
 def _attention_html(controls: list[dict[str, Any]], breakdown: dict[str, Any]) -> str:
-    """List active checks without a passing result, most severe first."""
+    """List selected checks without a passing result, most severe first."""
     flagged = sorted((row for row in controls if row["status"] in _ATTENTION_STATUSES),
                      key=lambda row: _ATTENTION_STATUSES.index(row["status"]))
     unnamed = 0
@@ -638,14 +1003,20 @@ def _attention_html(controls: list[dict[str, Any]], breakdown: dict[str, Any]) -
     if not flagged and not unnamed:
         return ""
     items = []
+    lifecycle_items = []
     for row in flagged:
-        label, tone = _CONTROL_RESULTS[row["status"]]
+        label, tone = _result_label(row)
         name = html.escape(row["name"])
-        items.append(f'<li><span class="size-result {tone}">{label}</span> <a href="#{_check_target(row["id"])}">{name}</a> <span class="attention-mode">{_CONTROL_MODES[row["mode"]]}</span></li>')
+        target_items = lifecycle_items if _is_manual_lifecycle(row) else items
+        target_items.append(f'<li><span class="size-result {tone}">{label}</span> <a href="#{_check_target(row["id"])}">{name}</a> <span class="attention-mode">{_CONTROL_MODES[row["mode"]]}</span></li>')
     if unnamed:
         plural = "s" if unnamed != 1 else ""
         items.append(f'<li class="attention-private">{unnamed} custom control{plural} without a passing result. Custom control names are not published.</li>')
-    return '<section class="attention" aria-labelledby="attention-title"><h2 id="attention-title">Needs attention</h2><ul>' + ''.join(items) + '</ul></section>'
+    pr_list = '<h3>Pull-request checks</h3><ul>' + ''.join(items) + '</ul>' if items else ''
+    manual_list = ('<details class="manual-attention"><summary>Manual lifecycle checks needing evidence '
+                   f'({len(lifecycle_items)})</summary><p>These checks require manual verification for the evaluated revision. '
+                   'They remain optional according to repository policy.</p><ul>' + ''.join(lifecycle_items) + '</ul></details>') if lifecycle_items else ''
+    return '<section class="attention" aria-labelledby="attention-title"><h2 id="attention-title">Needs attention</h2>' + pr_list + manual_list + '</section>'
 
 
 # Repository-owned commands whose only portable signal is their exit status.
@@ -694,7 +1065,7 @@ def _inactive_intro(inactive: list[tuple[str, str]]) -> str:
     if "separate" in statuses:
         parts.append("Checks marked Checked on the PR run against the pull request, not this commit, and are excluded from these totals.")
     if "not_activated" in statuses:
-        parts.append("Not activated checks are excluded from the active-control totals.")
+        parts.append("Not activated checks are excluded from the selected-check totals.")
     if "not_reported" in statuses:
         parts.append("Not reported checks have no validated row in this snapshot; whether they count toward the totals is unknown.")
     return " ".join(parts)
@@ -716,51 +1087,93 @@ def _count_reconciliation(metadata: dict[str, Any]) -> str:
     def plural(count: int, noun: str) -> str:
         return f"{count} {noun}{'' if count == 1 else 's'}"
 
-    parts = [f"The totals count {plural(metadata['total'], 'active check')}."]
+    parts = [f"The totals count {plural(metadata['total'], 'selected check')}."]
     def verb(count: int, singular: str, plural_form: str) -> str:
         return f"{count} {singular if count == 1 else plural_form}"
 
-    breakdown = [verb(active, "is active", "are active")]
+    breakdown = [verb(active, "is selected", "are selected")]
     if separate:
         breakdown.append(verb(separate, "is checked on the pull request", "are checked on the pull request"))
     if inactive:
-        breakdown.append(verb(inactive, "is not activated", "are not activated"))
+        available = sum(_selection_group(row) == "available-to-adopt" for row in controls)
+        later = sum(_selection_group(row) == "relevant-later" for row in controls)
+        if available:
+            breakdown.append(f"{available} available to adopt")
+        if later:
+            breakdown.append(f"{later} relevant later")
     if missing:
         breakdown.append(verb(missing, "is not reported", "are not reported"))
     joined = breakdown[0] if len(breakdown) == 1 else ", ".join(breakdown[:-1]) + " and " + breakdown[-1]
     parts.append(f"Of the {listed} built-in checks listed below, {joined}.")
     if separate or inactive or missing:
-        parts.append("Only active checks count toward the totals.")
+        parts.append("Only selected checks applicable to this evaluation count toward the totals; adoption options and later-stage checks are excluded. Selection does not mean execution or enforcement.")
     if custom > 0:
         parts.append(f"{plural(custom, 'custom check')} also {'counts' if custom == 1 else 'count'} but "
                      f"{'is' if custom == 1 else 'are'} not listed by name.")
     return " ".join(parts)
 
 
+def _opportunity_card(row: dict[str, Any]) -> str:
+    later = _selection_group(row) == "relevant-later"
+    label = "Relevant later" if later else "Available to adopt"
+    name, control_id = html.escape(row["name"]), html.escape(row["id"])
+    when = html.escape(_LATER_STAGES.get(row["id"], "Pull-request development, when this tool fits your project"))
+    operation = "release" if later else "change"
+    setup = (f'<a href="{html.escape(row["provider_config_url"], quote=True)}">Provider setup</a> · '
+             if row.get("provider_config_url") else '')
+    anchor = ' id="size-title"' if row["id"] == "change-scope" else ''
+    return (f'<article class="check-detail neutral" id="check-{control_id}" tabindex="-1">'
+            f'<div class="check-top"><h3{anchor}>{name} <code class="check-id">{control_id}</code></h3>'
+            f'<span class="size-result">{label}</span></div><p>{html.escape(row["purpose"])}</p>'
+            f'<p><strong>Useful during:</strong> {when}.</p><p class="check-note">Optional; excluded from this stage’s score. No passing or failing result is implied.</p>'
+            f'<p>Example provider: {html.escape(row["provider"])}</p><ol>'
+            '<li>Add the producer workflow and configure its required inputs or credentials.</li>'
+            f'<li>Select <code>{control_id}</code> as <code>advisory</code> under <code>overrides.{operation}</code> in <code>.proof/policy.yaml</code>.</li>'
+            '<li>Run the producer for the matching revision and evaluate its applicable stage. Manual producers remain manual.</li></ol>'
+            f'<div class="check-links">{setup}<a href="https://github.com/RoshFps/SkrillX/blob/main/workflows/README.md">Adoption guide ↗</a>'
+            '<a href="#checks-title">Back to checks ↑</a></div></article>')
+
+
 def _controls_html(controls: list[dict[str, Any]], run_url: str, scope: dict[str, Any]) -> str:
     groups = []
     active_details = []
     inactive_details = []
+    opportunities: dict[str, list[dict[str, Any]]] = {"available-to-adopt": [], "relevant-later": []}
     for group in ("Build & quality", "Security & dependencies", "AI & QA", "Release & runtime"):
         rows = []
         for row in controls:
             if row["group"] != group:
                 continue
+            selection_group = _selection_group(row)
+            if selection_group in opportunities:
+                opportunities[selection_group].append(row)
+                continue
             label, tone = _result_label(row)
             safe = {key: html.escape(value, quote=True) for key, value in row.items() if isinstance(value, str)}
             note = {"not_reported": "No validated row in this snapshot. Activation and outcome are unknown.",
-                    "not_activated": "Not activated for this evaluation. Excluded from active-control totals.",
-                    "no_result": "No usable evidence was available. This is not a passing result.",
+                    "not_activated": "Not activated for this evaluation. Excluded from selected-check totals.",
+                    "no_result": _unverified_note(row),
                     "passed": "",
                     "failed": "The producer reported a failure.",
                     "blocked": "The producer reported a blocker."}[row["status"]]
             if row.get("separate_subject"):
                 note = _SEPARATE_NOTE
+            elif row["status"] == "failed" and row.get("diagnostic"):
+                note = html.escape(row["diagnostic"]["message"])
             evidence = '' if row["status"] in _INACTIVE_STATUSES else f'<a href="{html.escape(run_url, quote=True)}" aria-label="Source report for {safe["name"]}">Source report ↗</a>'
+            if row.get("provider_run_url") and row["status"] not in _INACTIVE_STATUSES:
+                evidence = f'<a href="{safe["provider_run_url"]}">Open producer result ↗</a>' + evidence
+            provider_html = safe["provider"]
+            if row.get("provider_config_url"):
+                provider_html = f'<a href="{safe["provider_config_url"]}" aria-label="Provider configuration for {safe["name"]}">{provider_html}</a>'
+            if row.get("provider_run_url"):
+                provider_html += f' · <a href="{safe["provider_run_url"]}" aria-label="Latest reported run for {safe["name"]}">Latest reported run ↗</a>'
+            if row.get("verification_scope"):
+                provider_html += f'<br><span class="check-note">{safe["verification_scope"]}</span>'
             target = _check_target(row["id"])
             # A dash means no active mode: unknown (not reported) or excluded (not activated).
             mode = "—" if row["mode"] in _INACTIVE_STATUSES else _CONTROL_MODES[row["mode"]]
-            rows.append(f'<tr><th scope="row"><a href="#{target}">{safe["name"]}</a> <code class="check-id">{safe["id"]}</code></th><td><span class="size-result {tone}">{label}</span></td><td class="mode-cell">{mode}</td></tr>')
+            rows.append(f'<tr><th scope="row"><a href="#{target}">{safe["name"]}</a> <code class="check-id">{safe["id"]}</code></th><td><span class="size-result {tone}">{label}</span></td><td class="mode-cell">{mode}</td><td>{provider_html}</td></tr>')
             assessment, inputs, condition, metrics = _CHECK_ASSESSMENTS[row["id"]]
             criteria = [("Assessment", assessment), ("Evaluates", inputs), ("Expected result", condition)]
             execution = row["execution"]
@@ -791,29 +1204,66 @@ def _controls_html(controls: list[dict[str, Any]], run_url: str, scope: dict[str
                 measurements += _scope_html(scope)
             note_html = f'<p class="check-note">{note}</p>' if note else ''
             mode_html = '' if row["mode"] in _INACTIVE_STATUSES else f'<p class="check-mode">{_CONTROL_MODES[row["mode"]]}</p>'
-            card = f'<article class="check-detail {tone}" id="check-{safe["id"]}" tabindex="-1"><div class="check-top"><h3>{safe["name"]} <code class="check-id">{safe["id"]}</code></h3><span class="size-result">{label}</span></div><p>{safe["purpose"]}</p>{mode_html}{note_html}{run_facts}{measurements}<div class="check-links">{evidence}<a href="#checks-title">Back to checks ↑</a></div></article>'
+            if _is_manual_lifecycle(row):
+                mode_html += '<p class="check-note">Manual lifecycle check · evaluated separately from PR checks.</p>'
+            card = f'<article class="check-detail {tone}" id="check-{safe["id"]}" tabindex="-1"><div class="check-top"><h3>{safe["name"]} <code class="check-id">{safe["id"]}</code></h3><span class="size-result">{label}</span></div><p>{safe["purpose"]}</p><p class="check-provider">Provider: {provider_html}</p>{mode_html}{note_html}{run_facts}{measurements}<div class="check-links">{evidence}<a href="#checks-title">Back to checks ↑</a></div></article>'
             detail_status = "separate" if row.get("separate_subject") else row["status"]
             (inactive_details if row["status"] in _INACTIVE_STATUSES else active_details).append((detail_status, card))
-        groups.append(f'<tbody><tr class="check-category"><th colspan="3" scope="rowgroup">{html.escape(group)}</th></tr>{"".join(rows)}</tbody>')
-    overview = '<section class="checks" aria-labelledby="checks-title"><p class="eyebrow">Every check, visible</p><h2 id="checks-title" tabindex="-1">Individual checks</h2><p class="checks-intro">All built-in catalog checks. Select a check to see its purpose and evidence below. Not reported means no validated row in this snapshot; it does not imply disabled or passed. A dash means the check has no active mode in this snapshot. Custom controls may contribute to totals without publishing their private names.</p><div class="checks-table-wrap" role="region" aria-label="Individual checks" tabindex="0"><table class="checks-table"><caption>Check results and policy modes for this snapshot</caption><thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col" class="mode-cell">Mode</th></tr></thead>' + ''.join(groups) + '</table></div></section>'
+        if not rows:
+            continue
+        groups.append(f'<tbody><tr class="check-category"><th colspan="4" scope="rowgroup">{html.escape(group)}</th></tr>{"".join(rows)}</tbody>')
+    overview = '<section class="checks" aria-labelledby="checks-title"><p class="eyebrow">Stage-specific evaluation</p><h2 id="checks-title" tabindex="-1">Selected checks</h2><p class="checks-intro">These are the checks selected for this evaluation, plus any entries whose selection could not be validated. Adoption options and later-stage checks are listed separately below. Select a check to inspect its evidence. Provider names link to trusted base configuration when its identity is recorded. Latest reported run links open available evidence for this snapshot, not a newer scan. Provider names describe selection, not credential readiness or a passing scan. Not configured means required provider configuration is absent; it does not change the selected policy mode. Not reported means no validated row in this snapshot; it does not imply disabled or passed. A dash means the check has no active mode in this snapshot. Custom controls may contribute to totals without publishing their private names.</p><div class="checks-table-wrap" role="region" aria-label="Individual checks" tabindex="0"><table class="checks-table"><caption>Check results, policy modes, and selected providers for this snapshot</caption><thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col" class="mode-cell">Mode</th><th scope="col">Provider</th></tr></thead>' + ''.join(groups) + '</table></div></section>'
     # Stable sort: checks needing attention first, then passes, each in catalog order.
     order = (*_ATTENTION_STATUSES, "passed")
     active = ''.join(card for _, card in sorted(active_details, key=lambda item: order.index(item[0])))
     inactive = ''.join(card for _, card in inactive_details)
     details = '<section class="checks" aria-labelledby="check-details-title"><h2 id="check-details-title">Check details</h2><p class="checks-intro">Checks needing attention come first. Source report links open the evaluation run containing the detailed evidence.</p>' + active
     if inactive:
-        details += f'<h3 class="inactive-title" id="inactive-title">Checked elsewhere, not activated, or not reported <span>({len(inactive_details)})</span></h3><p class="checks-intro">{_inactive_intro(inactive_details)}</p><div class="inactive-grid">{inactive}</div>'
-    return overview + details + '</section>'
+        details += f'<h3 class="inactive-title" id="inactive-title">Other evaluation context or selection unknown <span>({len(inactive_details)})</span></h3><p class="checks-intro">{_inactive_intro(inactive_details)}</p><div class="inactive-grid">{inactive}</div>'
+    overview = overview.replace('<p class="checks-intro">', f'<p class="activation-summary">{html.escape(_activation_summary(controls))}</p><p class="checks-intro">', 1)
+    discovery = []
+    for group, target, heading in (("available-to-adopt", "available-tools-title", "Tools available to adopt"),
+                                   ("relevant-later", "relevant-later-title", "Checks relevant later")):
+        members = opportunities[group]
+        if not members:
+            continue
+        links = ' · '.join(f'<a href="#{_check_target(row["id"])}">{html.escape(row["name"])}</a>' for row in members)
+        cards = ''.join(_opportunity_card(row) for row in members)
+        discovery.append(f'<section class="checks" aria-labelledby="{target}"><h2 id="{target}">{heading}</h2>'
+                         '<p>These tools are excluded from the current score. Adopt them when they fit the project and its evaluation stage; they are not missing requirements.</p>'
+                         f'<p class="checks-intro">{links}</p><div class="inactive-grid">{cards}</div></section>')
+    return overview + details + '</section>' + ''.join(discovery)
 
+
+
+def _breakdown_columns(breakdown: dict[str, Any]) -> list[tuple[str, str]]:
+    columns = [(key, label) for key, label in (("passed", "Passed"), ("failed", "Failed"),
+               ("blocked", "Blocked"), ("unverified", "Unavailable evidence"))
+               if breakdown["overall"][key]]
+
+    return columns
+
+
+def _breakdown_values(breakdown: dict[str, Any], mode: str, columns: list[tuple[str, str]]) -> list[str]:
+    values = []
+    for key, _ in columns:
+        count = breakdown["inactive"] if key == "inactive" and mode == "overall" else breakdown[mode].get(key, 0)
+        values.append(str(count) if count else "—")
+    return values
 
 
 def _breakdown_markdown(breakdown: dict[str, Any]) -> str:
     if breakdown["availability"] != "available":
         return "Result breakdown unavailable: this source does not contain complete, consistent control results."
-    lines = ["| Evidence results | Passed | Failed | Blocked | Unverified |", "| --- | ---: | ---: | ---: | ---: |"]
-    for key, label in (("overall", "All active controls"), ("enforced", "Enforced"), ("advisory", "Advisory")):
-        counts = breakdown[key]
-        lines.append(f"| {label} | {counts['passed']} | {counts['failed']} | {counts['blocked']} | {counts['unverified']} |")
+    columns = _breakdown_columns(breakdown)
+    if not columns:
+        return "No check results reported."
+    lines = ["| Evidence results | " + " | ".join(label for _, label in columns) + " |",
+             "| --- | " + " | ".join("---:" for _ in columns) + " |"]
+    for key, label in (("overall", "All selected checks"), ("enforced", "Enforced"), ("advisory", "Advisory")):
+        if key != "overall" and not any(breakdown[key].values()):
+            continue
+        lines.append("| " + label + " | " + " | ".join(_breakdown_values(breakdown, key, columns)) + " |")
     return "\n".join(lines)
 
 
@@ -821,11 +1271,17 @@ def _breakdown_html(breakdown: dict[str, Any]) -> str:
     heading = '<section class="scope-panel" aria-labelledby="results-title"><h2 id="results-title">Evidence results</h2>'
     if breakdown["availability"] != "available":
         return heading + '<p>Result breakdown unavailable: this source does not contain complete, consistent control results.</p></section>'
+    columns = _breakdown_columns(breakdown)
+    if not columns:
+        return heading + '<p>No check results reported.</p></section>'
     rows = []
-    for key, label in (("overall", "All active controls"), ("enforced", "Enforced"), ("advisory", "Advisory")):
-        counts = breakdown[key]
-        rows.append(f'<tr><th scope="row">{label}</th><td>{counts["passed"]}</td><td>{counts["failed"]}</td><td>{counts["blocked"]}</td><td>{counts["unverified"]}</td></tr>')
-    return heading + '<div class="size-table-wrap" role="region" aria-label="Evidence results" tabindex="0"><table class="size-table"><caption>Control outcomes, separated from unavailable evidence</caption><thead><tr><th scope="col">Controls</th><th scope="col">Passed</th><th scope="col">Failed</th><th scope="col">Blocked</th><th scope="col">Unverified</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div><p>Failed means a reported failure. Blocked means the producer reported a blocker. Unverified means no usable result was available.</p></section>'
+    for key, label in (("overall", "All selected checks"), ("enforced", "Enforced"), ("advisory", "Advisory")):
+        if key != "overall" and not any(breakdown[key].values()):
+            continue
+        values = ''.join(f'<td>{value}</td>' for value in _breakdown_values(breakdown, key, columns))
+        rows.append(f'<tr><th scope="row">{label}</th>{values}</tr>')
+    headers = ''.join(f'<th scope="col">{label}</th>' for _, label in columns)
+    return heading + '<div class="size-table-wrap" role="region" aria-label="Evidence results" tabindex="0"><table class="size-table"><caption>Control outcomes, separated from unavailable evidence</caption><thead><tr><th scope="col">Controls</th>' + headers + '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div><p>Failed means a reported failure. Blocked means the producer reported a blocker. Unavailable evidence includes not configured, disabled, awaiting manual run, and checks marked Unable to verify; see their separate counts and labels below. Zero-count categories are hidden; a dash means no results in that category. Tools available to adopt and checks relevant later are excluded from this stage’s score. Checks evaluated on another subject are identified separately. Unreported checks have unknown selection and are not assumed excluded.</p></section>'
 
 
 _SIZE_GUIDANCE = "Large PRs can overwhelm human reviewers; smaller, focused PRs make feedback more actionable."
@@ -945,7 +1401,9 @@ def _scope_html(scope: dict[str, Any]) -> str:
 <p class="size-footnote">Counted changes exclude the configured path patterns. Binary files: {metrics['binary_files']:,} counted; {metrics['excluded_binary_files']:,} excluded. Binary contents have no line count. File paths are not published.</p></section>'''
 
 
-def _validated_scorecard(source_dir: Path) -> dict[str, Any]:
+def _validated_scorecard(source_dir: Path, repository: str | None = None) -> dict[str, Any]:
+    if repository is not None:
+        _repository(repository)
     json_path, _ = _bounded_source(source_dir)
     try:
         document = json.loads(json_path.read_text(encoding="utf-8"))
@@ -995,7 +1453,8 @@ def _validated_scorecard(source_dir: Path) -> dict[str, Any]:
         "subject_revision": revision,
         "change_scope": _change_scope(document),
         "result_breakdown": _result_breakdown(document),
-        "controls": _control_details(document),
+        "evaluation_stage": "lifecycle-verification" if document.get("lifecycle_verification") else "pull-request-development",
+        "controls": _control_details(document, repository),
     }
 
 
@@ -1019,6 +1478,24 @@ def _write_atomic_text(path: Path, text: str) -> None:
         raise
 
 
+def _published_controls(controls: list[dict[str, Any]], repository: str, run_url: str,
+                        context: dict[str, Any] | None) -> list[dict[str, Any]]:
+    projected = []
+    for row in controls:
+        value = dict(row)
+        if context:
+            if row.get("provider_config_url"):
+                revision = context["runtime_revision"] or context["base_revision"]
+                value["provider_config_url"] = f"https://github.com/{repository}/blob/{revision}/.proof/providers.yaml"
+            # The trusted Proof Scorecard workflow evaluates PR metadata inline.
+            # When no separate producer URL was recorded, that run is the producer.
+            if (row["id"] == "pr-metadata" and row["detail"]["availability"] == "available"
+                    and not row.get("provider_run_url")):
+                value["provider_run_url"] = run_url
+        projected.append(value)
+    return projected
+
+
 def _public_metadata(
     inspected: dict[str, Any],
     repository: str,
@@ -1027,6 +1504,7 @@ def _public_metadata(
     run_url: str,
     source_run_created_at: str,
     expected_revision: str,
+    publication_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     published_at = (
         datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -1047,15 +1525,43 @@ def _public_metadata(
         "source_run_created_at": source_run_created_at,
         "published_at": published_at,
         "subject_digest": f"sha256:{hashlib.sha256(expected_revision.encode()).hexdigest()}",
+        "snapshot_identity": ({**publication_context, "evaluated_revision": expected_revision} if publication_context else None),
         "passed": passed,
         "total": total,
         "enforced": inspected["enforced"],
         "advisory": inspected["advisory"],
+        "evaluation_stage": inspected["evaluation_stage"],
+        "selection_counts": {group: sum(row["selection_group"] == group for row in inspected["controls"])
+                             for group in ("selected", "available-to-adopt", "relevant-later", "unknown", "evaluation-context")},
         "pages_url": pages_base_url(repository),
         "change_scope": inspected["change_scope"],
         "result_breakdown": inspected["result_breakdown"],
-        "controls": inspected["controls"],
+        "controls": _published_controls(inspected["controls"], repository, run_url, publication_context),
     }
+
+
+def _snapshot_identity(metadata: dict[str, Any], *, markdown: bool = False) -> str:
+    identity = metadata.get("snapshot_identity")
+    if not identity:
+        return "Snapshot identity was not recorded by this publisher. Open the source CI run."
+    repository = metadata["repository"]
+    number = identity["pull_request_number"]
+    values = [("Pull request", f"https://github.com/{repository}/pull/{number}", f"#{number}")]
+    for key, label in (("evaluated_revision", "Evaluated commit"), ("base_revision", "PR base"),
+                       ("runtime_revision", "Policy / runtime"), ("publisher_revision", "Page renderer")):
+        revision = identity[key]
+        if revision:
+            values.append((label, f"https://github.com/{repository}/commit/{revision}", revision[:12]))
+        else:
+            values.append((label, None, "Not recorded in this historical source"))
+    if markdown:
+        return "\n".join(f"- {label}: [{text}]({url})" if url else f"- {label}: {text}" for label, url, text in values)
+    facts = ''.join(f'<div><dt>{label}</dt><dd><a href="{url}">{text}</a></dd></div>' if url else
+                    f'<div><dt>{label}</dt><dd>{text}</dd></div>' for label, url, text in values)
+    created = html.escape(metadata["source_run_created_at"])
+    return (f'<dl class="snapshot-identity">{facts}<div><dt>Source evaluation started</dt><dd><time datetime="{created}">{_utc_label(created)}</time></dd></div></dl>'
+            '<p class="snapshot-note">Results reflect the checks and policy used for that PR. '
+            'Updating this page doesn’t rerun checks or verify current main.</p>')
 
 
 def _svg(metadata: dict[str, Any]) -> str:
@@ -1081,10 +1587,13 @@ def _svg(metadata: dict[str, Any]) -> str:
 """
 
 
-_ALLOW_MEANING = "ALLOW means the enforced controls are satisfied for this snapshot. It does not establish mergeability or release readiness."
+_ALLOW_MEANING = "ALLOW means the enforced toolkit controls are satisfied for this snapshot. It does not establish mergeability or release readiness. GitHub required merge checks are separate."
 _UNGATED_MEANING = ("No enforced controls are configured, so the policy decision is not gated by any control "
-                    "and every result is advisory. It does not establish mergeability or release readiness.")
+                    "and every result is advisory. It does not establish mergeability or release readiness. GitHub required merge checks are separate.")
 _BLOCK_MEANING = "BLOCK means at least one enforced control did not pass for this snapshot."
+_MODE_MEANING = ("Advisory results do not block the toolkit policy decision. Enforced checks require a pass: "
+                 "a failed, blocked, or unverifiable enforced check blocks that decision. "
+                 "GitHub blocks merging only through its configured required checks and rulesets.")
 
 
 def _collection_note(controls: list[dict[str, Any]]) -> str:
@@ -1097,22 +1606,28 @@ def _collection_note(controls: list[dict[str, Any]]) -> str:
 
 def _decision_meaning(metadata: dict[str, Any]) -> str:
     if metadata["decision"] == "block":
-        return _BLOCK_MEANING
-    return _UNGATED_MEANING if metadata["enforced"]["total"] == 0 else _ALLOW_MEANING
+        return _BLOCK_MEANING + " " + _MODE_MEANING
+    meaning = _UNGATED_MEANING if metadata["enforced"]["total"] == 0 else _ALLOW_MEANING
+    return meaning + " " + _MODE_MEANING
 
 
 def _markdown(metadata: dict[str, Any]) -> str:
+    enforced = metadata["enforced"]
+    enforced_summary = f"{enforced['passed']}/{enforced['total']} passed" if enforced["total"] else "No checks enforced"
     return f"""# Latest PR Scorecard
 
 ![{metadata["message"]}](proof-badge.svg)
+
+{_snapshot_identity(metadata, markdown=True)}
 
 | Field | Value |
 | --- | --- |
 | Repository | {metadata["repository"]} |
 | Operation | {metadata["operation"]} |
+| Evaluation stage | {metadata["evaluation_stage"]} |
 | Status | {metadata["status"]} |
-| Active controls | {metadata["passed"]}/{metadata["total"]} passed |
-| Enforced | {metadata["enforced"]["passed"]}/{metadata["enforced"]["total"]} passed |
+| Selected checks | {metadata["passed"]}/{metadata["total"]} passed |
+| Enforced | {enforced_summary} |
 | Advisory | {metadata["advisory"]["passed"]}/{metadata["advisory"]["total"]} passed |
 | Source run | [{metadata["source_run_id"]} attempt {metadata["source_run_attempt"]}]({metadata["source_run_url"]}) |
 | Source created | {metadata["source_run_created_at"]} |
@@ -1121,7 +1636,7 @@ def _markdown(metadata: dict[str, Any]) -> str:
 
 {_breakdown_markdown(metadata["result_breakdown"])}
 
-Failed means a reported failure. Blocked means the producer reported a blocker. Unverified means no usable result was available.
+Failed means a reported failure. Blocked means the producer reported a blocker. Unavailable evidence includes not configured, disabled, awaiting manual run, and checks marked Unable to verify; see their separate counts and labels below. Tools available to adopt and checks relevant later are excluded from this stage’s score. Checks evaluated on another subject are identified separately. Unreported checks have unknown selection and are not assumed excluded.
 
 {_decision_meaning(metadata)}
 This is a published PR snapshot. The source timestamp does not prove it matches the current PR head or current main.
@@ -1139,7 +1654,8 @@ body{margin:0;background:var(--canvas);color:var(--ink);font-size:15px;line-heig
 a{color:var(--accent);text-underline-offset:4px}
 a:hover{text-decoration-thickness:2px}
 a:focus-visible,summary:focus-visible{outline:3px solid #227b92;outline-offset:5px;border-radius:3px}
-.skip-link{position:absolute;left:16px;top:-80px;background:var(--paper);padding:12px;z-index:1}
+:root{--snapshot-anchor-offset:120px}
+.skip-link{position:absolute;left:16px;top:-80px;background:var(--paper);padding:12px;z-index:20}
 .skip-link:focus{top:12px}
 .shell{width:min(1080px,100% - 64px);margin-inline:auto}
 .topbar{background:var(--paper);border-bottom:1px solid var(--line)}
@@ -1153,6 +1669,37 @@ main{padding-block:48px 36px}
 .eyebrow{margin:0 0 8px;color:var(--accent);font-size:11px;font-weight:750;letter-spacing:1.7px;text-transform:uppercase}
 h1{margin:0;font-size:clamp(30px,4.5vw,42px);font-weight:650;line-height:1.2;letter-spacing:-1.6px}
 .intro{margin:12px 0 28px;color:var(--muted);max-width:680px;font-size:16px}
+.toolkit-overview{padding-bottom:36px;margin-bottom:36px;border-bottom:1px solid var(--line)}
+.overview-promise{max-width:760px;font-size:16px;margin:0 0 22px}
+.overview-actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:22px 0}
+.overview-actions .primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:24px 0}
+.overview-card{padding:22px;background:var(--paper);border:1px solid var(--line);border-radius:12px}
+.overview-card h2{margin:0 0 8px;font-size:16px;letter-spacing:-.2px}
+.overview-card p,.adoption-note{margin:0;color:var(--muted);font-size:14px}
+.adoption-note strong{color:var(--ink)}
+.checkpoint-gallery{margin-bottom:40px;padding-bottom:36px;border-bottom:1px solid var(--line)}
+.checkpoint-gallery h2{margin:0;font-size:clamp(24px,3.5vw,30px);line-height:1.25;letter-spacing:-.7px}
+.checkpoint-intro{margin:12px 0;color:var(--muted);max-width:850px}
+.checkpoint-history{font-size:12px;color:var(--muted);margin:0 0 20px}
+.checkpoint-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.checkpoint-card{display:flex;flex-direction:column;min-width:0;background:var(--paper);border:1px solid var(--line);border-top:4px solid var(--checkpoint-color);border-radius:12px;padding:24px}
+.checkpoint-pr{--checkpoint-color:#047857}.checkpoint-main{--checkpoint-color:#7e22ce}
+.checkpoint-kind{margin:0 0 9px;color:var(--checkpoint-color);font-size:11px;font-weight:750;text-transform:uppercase;letter-spacing:.7px}
+.checkpoint-card h3{margin:0;font-size:23px;letter-spacing:-.4px}.checkpoint-decision{margin:6px 0 18px;font-size:14px;min-height:45px}
+.checkpoint-facts{margin:0;padding:14px;background:var(--canvas);border-radius:8px;font-size:12px}
+.checkpoint-facts div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px;margin:4px 0}
+.checkpoint-facts dt{color:var(--muted)}.checkpoint-facts dd{margin:0;overflow-wrap:anywhere}
+.checkpoint-scope{font-size:12px;color:var(--muted);margin:16px 0 8px;min-height:58px}
+.checkpoint-checks{list-style:none;padding:0;margin:0 0 24px}
+.checkpoint-checks li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);font-size:13px}
+.checkpoint-checks a{overflow-wrap:anywhere;min-width:0}
+.example-outcome{flex-shrink:0;color:var(--tone);background:var(--wash);border:1px solid var(--edge);border-radius:6px;padding:2px 7px;font-size:11px;font-weight:650}
+.checkpoint-next{margin-top:auto;padding-top:16px;border-top:1px solid var(--line)}
+.checkpoint-next h4{margin:0;font-size:13px}.checkpoint-next p{font-size:13px;color:var(--muted);margin:6px 0 12px}
+.checkpoint-next a{font-size:13px;font-weight:650}.checkpoint-boundary{font-size:12px;color:var(--muted);margin:18px 0 0}
+.scorecard-section{scroll-margin-top:24px}
+.report-title{margin:0;font-size:clamp(26px,4vw,34px);font-weight:650;line-height:1.2;letter-spacing:-1px}
 .good{--tone:#216341;--wash:#eef8f1;--edge:#c6e1cf}
 .caution{--tone:#815407;--wash:#fff7e8;--edge:#ecd5a7}
 .danger{--tone:#a02d36;--wash:#fff1f2;--edge:#ebc5c9}
@@ -1165,6 +1712,13 @@ h1{margin:0;font-size:clamp(30px,4.5vw,42px);font-weight:650;line-height:1.2;let
 .decision{text-align:right;flex-shrink:0}
 .decision dt{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:1px}
 .decision dd{color:var(--tone);margin:4px 0 0;font-size:20px;font-weight:750}
+.stage-nav{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0}.stage-nav a{padding:8px 12px;border:1px solid var(--line);border-radius:8px}
+.catalog-overview{margin:24px 0;padding:24px;background:var(--paper);border:1px solid var(--line);border-radius:12px}
+.catalog-overview h2{margin:0 0 8px;font-size:22px}.catalog-overview p{color:var(--muted);font-size:13px}
+.catalog-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:20px}
+.catalog-group{min-width:0}.catalog-group h3{margin:0;font-size:15px}.catalog-group h3 span{color:var(--muted)}
+.catalog-group p{margin:8px 0;min-height:40px}.catalog-group ul{padding-left:18px;margin:12px 0 0}
+.catalog-group li{margin:6px 0;font-size:13px;overflow-wrap:anywhere}
 .metrics-note{margin:12px 2px 0;color:var(--muted);font-size:13px}
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .metric{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:24px}
@@ -1195,6 +1749,9 @@ h1{margin:0;font-size:clamp(30px,4.5vw,42px);font-weight:650;line-height:1.2;let
 .checks{margin-top:36px}.checks h2{font-size:28px;margin:0}.checks-intro{color:var(--muted);max-width:850px;font-size:14px}
 .checks-table-wrap{overflow-x:auto}.checks-table-wrap:focus-visible{outline:3px solid #227b92;outline-offset:3px}
 .attention{margin:0 0 22px;padding:20px 24px;background:var(--paper);border:1px solid var(--line);border-radius:12px}
+.snapshot-identity{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0;padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.snapshot-identity dt{font-size:12px;color:var(--muted)}.snapshot-identity dd{margin:0;font-size:13px;overflow-wrap:anywhere}.snapshot-note{font-size:13px;color:var(--muted)}
+.attention h3{font-size:13px;margin:12px 0 8px}.manual-attention{margin-top:16px}.manual-attention p{font-size:13px}
 .attention h2{margin:0 0 10px;font-size:15px}.attention ul{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:14px}
 .attention .size-result{font-size:11px;padding:2px 7px;min-width:78px;text-align:center}.attention-mode{color:var(--muted);font-size:12px}
 .attention-private{color:var(--muted);font-size:13px}
@@ -1207,7 +1764,7 @@ h1{margin:0;font-size:clamp(30px,4.5vw,42px);font-weight:650;line-height:1.2;let
 .check-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;font-weight:400;color:var(--muted);margin-left:6px}
 .checks-table .size-result{font-size:11px;padding:2px 7px}.checks-table tbody tr:not(.check-category):hover{background:#f5f9f9}
 .assessment-table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}.assessment-table caption{text-align:left;color:var(--muted);font-size:12px;padding-bottom:8px}.assessment-table th,.assessment-table td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:10px 8px}.assessment-table th{width:180px;font-weight:600}.assessment-table td{overflow-wrap:anywhere}
-.check-detail,#checks-title,#size-title{scroll-margin-top:24px}#size-title:focus{outline:2px solid var(--accent);outline-offset:4px}.check-detail:focus,#checks-title:focus{outline:2px solid var(--accent);outline-offset:4px}
+.check-detail,#checks-title,#size-title{scroll-margin-top:var(--snapshot-anchor-offset)}#size-title:focus{outline:2px solid var(--accent);outline-offset:4px}.check-detail:focus,#checks-title:focus{outline:2px solid var(--accent);outline-offset:4px}
 .check-detail{margin-top:16px;padding:22px;border:1px solid var(--line);border-top:3px solid var(--tone);border-radius:10px;background:var(--paper);display:flex;flex-direction:column}
 .check-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.check-top h3{font-size:16px;line-height:1.4;margin:0}.check-top .size-result{font-size:11px}
 .check-detail p{font-size:13px;color:var(--muted);margin:12px 0 0}.check-detail .check-mode{font-size:11px;font-weight:750;text-transform:uppercase;letter-spacing:.6px;color:var(--ink)}
@@ -1223,6 +1780,12 @@ h1{margin:0;font-size:clamp(30px,4.5vw,42px);font-weight:650;line-height:1.2;let
 .evidence p{color:var(--muted);font-size:13px;margin:0 0 20px;max-width:420px}
 .button{display:inline-flex;align-items:center;gap:20px;background:var(--accent);color:#fff;border:1px solid var(--accent);border-radius:7px;text-decoration:none;font-size:13px;font-weight:650;padding:10px 16px}
 .button:hover{background:#104b50}
+.button:focus-visible{outline:3px solid #227b92;outline-offset:3px}
+.freshness{position:sticky;top:12px;z-index:10;display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:18px 22px;margin:0 0 22px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.freshness p{flex:1 1 420px;margin:0;font-size:13px;color:var(--muted)}
+.freshness[data-freshness="stale"]{border-color:#b88120;background:#fff7e8}
+.freshness[data-freshness="stale"] p{color:#815407}
+.freshness .button{flex-shrink:0}.freshness noscript{flex-basis:100%}
 .source-facts{margin:0;display:grid;gap:15px;align-content:start}
 .source-facts div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:16px}
 .source-facts dt{color:var(--muted);font-size:12px}
@@ -1238,12 +1801,18 @@ summary{cursor:pointer;width:fit-content;font-weight:600}
 footer{display:flex;align-items:center;justify-content:space-between;gap:20px;border-top:1px solid var(--line);padding:22px 0 12px;color:var(--muted);font-size:11px}
 footer img{display:block;max-width:100%;height:auto}
 .formats{display:flex;gap:20px;flex-wrap:wrap;font-size:12px}
+@media(max-width:800px){:root{--snapshot-anchor-offset:24px}.freshness{position:static}.freshness .button{padding:6px 12px}.snapshot-identity{grid-template-columns:1fr}}
 @media(max-width:680px){
+  .checkpoint-grid{grid-template-columns:1fr}.checkpoint-card{padding:20px}
+  .checkpoint-decision,.checkpoint-scope{min-height:0}
+  .checkpoint-checks li{align-items:flex-start;flex-wrap:wrap}.checkpoint-facts div{grid-template-columns:96px minmax(0,1fr);gap:8px}
   .shell{width:calc(100% - 36px)}
   .topbar .shell{gap:12px}.repo-link{font-size:12px}
   main{padding-top:30px}.intro{font-size:14px}
   .status-panel{align-items:flex-start;padding:20px;gap:16px}
   .status-panel h2{font-size:18px}.decision dd{font-size:17px}
+  .catalog-grid{grid-template-columns:1fr;gap:20px}.catalog-overview{padding:20px}.catalog-group p{min-height:0}
+  .overview-grid{grid-template-columns:1fr;gap:12px}.overview-card{padding:20px}
   .metrics{grid-template-columns:1fr;gap:12px}
   .check-detail{padding:18px}.checks-table th,.checks-table td{padding:7px 9px;white-space:normal}
   .checks-table .check-id{display:block;margin:2px 0 0}.checks-table .mode-cell{display:none}
@@ -1261,30 +1830,188 @@ footer img{display:block;max-width:100%;height:auto}
 """
 
 
+_FRESHNESS_SCRIPT = r"""
+(() => {
+  "use strict";
+  const panel = document.getElementById("snapshot-freshness");
+  const status = document.getElementById("snapshot-freshness-status");
+  const refresh = document.getElementById("snapshot-refresh");
+  const baseline = JSON.parse(panel.dataset.snapshot);
+  let pending = null;
+  let poll = null;
+  let generation = 0;
+  let stale = false;
+  const positive = value => Number.isSafeInteger(value) && value > 0;
+  const timestamp = value => typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 19) === value.slice(0, 19);
+  function valid(value) {
+    return value && !Array.isArray(value) && value.version === 1 &&
+      value.operation === "change" && value.repository === baseline.repository &&
+      positive(value.source_run_id) && positive(value.source_run_attempt) &&
+      typeof value.subject_digest === "string" && /^sha256:[a-f0-9]{64}$/.test(value.subject_digest) &&
+      timestamp(value.source_run_created_at) && timestamp(value.published_at) &&
+      Date.parse(value.source_run_created_at) <= Date.parse(value.published_at);
+  }
+  function message(kind, text) {
+    panel.dataset.freshness = kind;
+    status.textContent = text;
+  }
+  function unavailable() {
+    message(stale ? "stale" : "unknown", stale ?
+      "A newer published snapshot is available. The latest recheck failed; refresh to load it." :
+      "Freshness unknown: could not check the latest published snapshot. The displayed results are unchanged.");
+  }
+  function compare(latest) {
+    if (!valid(latest) || !valid(baseline)) throw new Error("Invalid snapshot metadata");
+    const sameRun = latest.source_run_id === baseline.source_run_id;
+    const sameCreated = latest.source_run_created_at === baseline.source_run_created_at;
+    const sameDigest = latest.subject_digest === baseline.subject_digest;
+    const publication = Date.parse(latest.published_at) - Date.parse(baseline.published_at);
+    const created = Date.parse(latest.source_run_created_at) - Date.parse(baseline.source_run_created_at);
+    const attempt = latest.source_run_attempt - baseline.source_run_attempt;
+    if (publication === 0 && sameRun && sameCreated && sameDigest && attempt === 0) {
+      if (stale) throw new Error("Previously observed newer snapshot");
+      message("current", "Latest publication loaded. This historical PR snapshot does not verify current main or newer CI results.");
+    } else if (publication > 0 && ((sameRun && sameCreated && sameDigest && attempt >= 0) ||
+        (!sameRun && (created > 0 || (created === 0 && latest.source_run_id > baseline.source_run_id))))) {
+      stale = true;
+      message("stale", "A newer published snapshot is available. You are viewing older results; refresh to load the latest publication.");
+    } else {
+      throw new Error("Older or inconsistent snapshot metadata");
+    }
+  }
+  async function check() {
+    if (document.hidden || pending) return;
+    const token = ++generation;
+    const controller = new AbortController();
+    pending = controller;
+    // Bound both headers and JSON-body retrieval, even if a transport ignores abort.
+    let timeout;
+    const expired = new Promise((_, reject) => {
+      timeout = setTimeout(() => { controller.abort(); reject(new Error("Timed out")); }, 10000);
+    });
+    try {
+      const url = new URL("scorecard.json", window.location.href);
+      url.searchParams.set("_snapshot_check", String(Date.now()));
+      const request = (async () => {
+        const response = await fetch(url.href, {cache: "no-store", credentials: "omit",
+          mode: "same-origin", redirect: "error", signal: controller.signal});
+        if (response.status !== 200 ||
+            !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") || "")) {
+          throw new Error("Invalid snapshot response");
+        }
+        return response.json();
+      })();
+      const latest = await Promise.race([request, expired]);
+      if (token === generation) compare(latest);
+    } catch (_) {
+      if (token === generation) unavailable();
+    } finally {
+      clearTimeout(timeout);
+      if (token === generation) pending = null;
+    }
+  }
+  function pause() {
+    clearInterval(poll);
+    poll = null;
+    generation++;
+    if (pending) pending.abort();
+    pending = null;
+  }
+  function resume() {
+    if (document.hidden) return;
+    void check();
+    if (poll === null) poll = setInterval(check, 60000);
+  }
+  refresh.addEventListener("click", event => {
+    event.preventDefault();
+    const url = new URL(window.location.href);
+    url.searchParams.set("_snapshot_refresh", String(Date.now()));
+    window.location.assign(url.href);
+  });
+  window.addEventListener("pagehide", pause);
+  window.addEventListener("pageshow", resume);
+  window.addEventListener("focus", resume);
+  document.addEventListener("visibilitychange", () => document.hidden ? pause() : resume());
+  resume();
+})();
+"""
+
+
+def _catalog_overview(controls: list[dict[str, Any]]) -> str:
+    groups = []
+    for group, label, note in (
+        ("selected", "Selected", "Included in this evaluation; selection does not mean passed."),
+        ("available-to-adopt", "Available to adopt", "Optional checks outside this evaluation’s score."),
+        ("relevant-later", "Relevant later", "Checks for later stages. Lifecycle verification stays manual."),
+        ("unknown", "Selection unknown", "This snapshot does not establish whether these checks are selected."),
+        ("evaluation-context", "Other evaluation context", "Checked on a separate subject; excluded from these totals."),
+    ):
+        members = [row for row in controls if _selection_group(row) == group]
+        if not members:
+            continue
+        links = ''.join(f'<li><a href="#check-{html.escape(row["id"], quote=True)}">{html.escape(row["name"])}</a></li>'
+                        for row in members)
+        groups.append(f'<section class="catalog-group" data-selection="{group}">'
+                      f'<h3>{label} <span>({len(members)})</span></h3><p>{note}</p><ul>{links}</ul></section>')
+    return ('<section class="catalog-overview" aria-labelledby="catalog-title">'
+            f'<h2 id="catalog-title">All {len(controls)} checks</h2>'
+            '<p>Explore the full built-in catalog. All checks are optional to adopt. '
+            'Only selected checks applicable to this evaluation count toward the score.</p>'
+            '<div class="catalog-grid">' + ''.join(groups) + '</div></section>')
+
+
 def _html(metadata: dict[str, Any]) -> str:
     safe = {key: html.escape(str(value), quote=True) for key, value in metadata.items()}
     tone, headline = {
-        "GREEN": ("good", "All active controls passed"),
+        "GREEN": ("good", "All selected checks passed"),
         "ORANGE": ("caution", "Advisory controls need attention"),
         "RED": ("danger", "Enforced controls need attention"),
     }[metadata["status"]]
+    discovery_links = [("checks-title", "Selected checks", metadata["total"])]
+    for group, target, label in (("available-to-adopt", "available-tools-title", "Tools available to adopt"),
+                                  ("relevant-later", "relevant-later-title", "Checks relevant later")):
+        count = metadata["selection_counts"][group]
+        if count:
+            discovery_links.append((target, label, count))
+    discovery_navigation = '<nav class="stage-nav" aria-label="Checks by project stage">' + ''.join(
+        f'<a href="#{target}">{label} ({count})</a>' for target, label, count in discovery_links) + '</nav>'
     cards = []
     for label, counts, card_tone in (
-        ("Active controls", metadata, tone),
+        ("Selected checks", metadata, tone),
         ("Enforced", metadata["enforced"], "danger"),
         ("Advisory", metadata["advisory"], "caution"),
     ):
         passed, total = counts["passed"], counts["total"]
         percent = passed / total * 100 if total else 0
+        breakdown = metadata["result_breakdown"]
         if not total:
-            card_tone, note = "neutral", "No controls configured"
-        elif passed == total:
-            card_tone, note = "good", "All passed"
+            card_tone = "neutral"
+            note = {"Selected checks": "No checks selected", "Enforced": "No checks enforced",
+                    "Advisory": "No advisory checks selected"}[label]
+        elif breakdown["availability"] == "available":
+            results = breakdown[{"Selected checks": "overall", "Enforced": "enforced", "Advisory": "advisory"}[label]]
+            selected = [row for row in metadata["controls"]
+                        if label == "Selected checks" or row["mode"] == label.lower()]
+            readiness = {key: sum(_activation_state(row) == key for row in selected)
+                         for key in ("not_configured", "disabled", "awaiting_manual_run")}
+            unverified = max(0, results["unverified"] - sum(readiness.values()))
+            statuses = (("Failed", results["failed"]), ("Blocked", results["blocked"]),
+                        ("Unable to verify", unverified), ("Not configured", readiness["not_configured"]),
+                        ("Disabled", readiness["disabled"]), ("Awaiting manual run", readiness["awaiting_manual_run"]))
+            note = " · ".join(f"{name}: {count}" for name, count in statuses if count) or "All selected checks passed"
+            if passed == total:
+                card_tone = "good"
         else:
-            note = f"{total - passed} not passed"
+            note = "Result breakdown unavailable"
+
+        count = f'{passed}<span>/{total}</span>' if total else "None"
+        caption = "checks passed" if total else ("checks enforced" if label == "Enforced" else "checks selected")
         cards.append(f"""<section class="metric {card_tone}" aria-label="{label}">
-  <h2>{label}</h2><div class="count">{passed}<span>/{total}</span></div>
-  <p class="count-caption">controls passed</p>
+  <h2>{label}</h2><div class="count">{count}</div>
+  <p class="count-caption">{caption}</p>
   <div class="track" aria-hidden="true"><div class="fill" style="width:{percent:.2f}%"></div></div>
   <p class="metric-note">{note}</p>
 </section>""")
@@ -1295,11 +2022,15 @@ def _html(metadata: dict[str, Any]) -> str:
         .strftime("%d %b %Y · %H:%M:%S UTC")
         for key in ("source_run_created_at", "published_at")
     }
+    snapshot = html.escape(json.dumps({key: metadata[key] for key in (
+        "version", "operation", "repository", "source_run_id", "source_run_attempt",
+        "subject_digest", "source_run_created_at", "published_at",
+    )}), quote=True)
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Latest published pull-request scorecard for {safe['repository']}: {safe['message']}.">
+  <meta name="description" content="AI is the accelerant. Assurance is mandatory. SkrillX connects standards, agent skills, and optional checks to revision-bound evidence. Published PR scorecard for {safe['repository']}: {safe['message']}.">
   <title>Latest PR Scorecard · {safe['repository']}</title>
   <style>{_REPORT_CSS}</style>
 </head>
@@ -1311,18 +2042,55 @@ def _html(metadata: dict[str, Any]) -> str:
   </div></div>
   <a class="repo-link" href="https://github.com/{safe['repository']}">View repository <span aria-hidden="true">↗</span></a>
 </div></header>
-<main class="shell" id="scorecard">
+<main class="shell">
+  <section class="toolkit-overview" aria-labelledby="toolkit-title">
+    <p class="eyebrow">SkrillX / standards, skills, and verification</p>
+    <h1 id="toolkit-title">AI is the accelerant.<br>Assurance is mandatory.</h1>
+    <p class="intro">AI turns directives into code faster than ever. Build assurance into
+      the work before changes ship. SkrillX provides the foundation:
+      clear standards, controlled agent skills, and checks connected to evidence.</p>
+    <p class="overview-promise"><strong>Your directives. Disciplined execution. Evidence before release.</strong></p>
+    <nav class="overview-actions" aria-label="Explore SkrillX">
+      <a class="button primary" href="https://github.com/RoshFps/SkrillX#start-here">Start building assurance <span aria-hidden="true">↗</span></a>
+      <a class="button" href="https://github.com/RoshFps/SkrillX/tree/main/skills">Browse skills</a>
+      <a href="#scorecard">View this repository’s scorecard ↓</a>
+    </nav>
+    <div class="overview-grid">
+      <article class="overview-card"><h2>Define the boundaries</h2>
+        <p>Set expectations before execution. Human-readable standards and reusable
+          agent skills guide planning, implementation, review, security, QA, and release work.</p></article>
+      <article class="overview-card"><h2>Verify the work</h2>
+        <p>Run your build, tests, QA, and scanners against the change. Choose the checks,
+          thresholds, and enforcement that fit your repository’s risks.</p></article>
+      <article class="overview-card"><h2>Demand evidence before release</h2>
+        <p>Proof binds results to the evaluated revision. Inspect passing checks, failures,
+          and missing evidence before making a release decision.</p></article>
+    </div>
+    <p class="adoption-note"><strong>All toolkit checks are optional to adopt.</strong>
+      Installing skills does not run them or make checks required. Your team owns
+      its application, commands, review decisions, and release authority.</p>
+  </section>
+  <section class="scorecard-section" id="scorecard" aria-labelledby="scorecard-title" tabindex="-1">
   <p class="eyebrow">CI evidence / change assessment</p>
-  <h1>Latest PR Scorecard</h1>
-  <p class="intro">A clear view of the latest published pull-request evaluation.</p>
+  <h2 class="report-title" id="scorecard-title">Latest PR Scorecard</h2>
+  <p class="intro">Latest published PR results for <strong>{safe['repository']}</strong>.</p>
+  <p class="stage-context"><strong>Evaluation stage:</strong> {"Lifecycle verification" if metadata["evaluation_stage"] == "lifecycle-verification" else "Pull-request development"}. The catalog offers tools to adopt as your project needs them; it is not a checklist every project must complete.</p>
+  {discovery_navigation}
+  {_catalog_overview(metadata["controls"])}
+  {_snapshot_identity(metadata)}
+  <aside class="freshness" id="snapshot-freshness" data-snapshot="{snapshot}" data-freshness="unknown" aria-label="Snapshot freshness">
+    <p id="snapshot-freshness-status" role="status" aria-live="polite">Freshness not checked. These are published snapshot results; refresh to request the latest publication.</p>
+    <a class="button" id="snapshot-refresh" href="?snapshot-refresh={safe['source_run_id']}-{safe['source_run_attempt']}">Refresh latest</a>
+    <noscript><p>JavaScript is off. Automatic freshness checks are unavailable; use Refresh latest or reload the page.</p></noscript>
+  </aside>
   <section class="status-panel {tone}" aria-label="Scorecard status">
     <div><div class="status-label"><span class="status-dot" aria-hidden="true"></span>{safe['status']}</div>
       <h2>{headline}</h2><p>{_decision_meaning(metadata)}</p></div>
-    <dl class="decision"><dt>Policy decision</dt><dd>{safe['decision'].upper()}</dd>{ungated}</dl>
+    <dl class="decision"><dt>Toolkit policy decision</dt><dd>{safe['decision'].upper()}</dd>{ungated}</dl>
   </section>
   {_attention_html(metadata["controls"], metadata["result_breakdown"])}
   <div class="metrics">{''.join(cards)}</div>
-  <p class="metrics-note">{html.escape(_count_reconciliation(metadata))} <a href="#checks-title">See all checks ↓</a></p>
+  <p class="metrics-note">{html.escape(_count_reconciliation(metadata))} <a href="#catalog-title">See all checks ↑</a></p>
   {_breakdown_html(metadata["result_breakdown"])}
   {_controls_html(metadata["controls"], metadata["source_run_url"], metadata["change_scope"])}
   <section class="evidence" aria-labelledby="evidence-title">
@@ -1348,7 +2116,9 @@ def _html(metadata: dict[str, Any]) -> str:
   <footer><img src="proof-badge.svg" alt="{safe['message']}" width="216" height="20">
     <nav class="formats" aria-label="Report formats"><a href="scorecard.json">Summary JSON</a><a href="scorecard.md">Summary Markdown</a></nav>
   </footer>
+  </section>
 </main>
+<script type="text/javascript">{_FRESHNESS_SCRIPT}</script>
 </body></html>
 """
 
@@ -1389,9 +2159,10 @@ def render_badge(
     run_url: str,
     source_run_created_at: str,
     expected_revision: str,
+    publication_context: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     """Render a validated scorecard into a bounded, static public projection."""
-    inspected = _validated_scorecard(Path(source_dir))
+    inspected = _validated_scorecard(Path(source_dir), repository)
     _repository(repository)
     run_id = _integer(run_id, "run_id", positive=True)
     run_attempt = _integer(run_attempt, "run_attempt", positive=True)
@@ -1406,6 +2177,17 @@ def render_badge(
     if inspected["subject_revision"] != expected_revision:
         raise ValueError("scorecard revision does not match expected revision")
 
+    if publication_context is not None:
+        keys = {"pull_request_number", "base_revision", "runtime_revision", "publisher_revision"}
+        if not isinstance(publication_context, dict) or set(publication_context) != keys:
+            raise ValueError("publication context fields are invalid")
+        _integer(publication_context["pull_request_number"], "pull_request_number", positive=True)
+        for key in keys - {"pull_request_number"}:
+            value = publication_context[key]
+            if key == "runtime_revision" and value is None:
+                continue
+            if not isinstance(value, str) or not REVISION_PATTERN.fullmatch(value):
+                raise ValueError("publication context revision is invalid")
     output_dir = Path(output_dir)
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(
@@ -1420,6 +2202,7 @@ def render_badge(
             run_url,
             source_run_created_at,
             expected_revision,
+            publication_context,
         )
         (temporary / "proof-badge.svg").write_text(
             _svg(metadata), encoding="utf-8"
@@ -1451,6 +2234,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-url")
     parser.add_argument("--source-run-created-at")
     parser.add_argument("--expected-revision")
+    parser.add_argument("--publication-context", type=Path)
     return parser
 
 
@@ -1475,7 +2259,8 @@ def main() -> int:
         missing = [name for name, value in required.items() if value is None]
         if missing:
             raise ValueError(f"rendering requires: {', '.join(missing)}")
-        metadata = render_badge(args.source_dir, args.output_dir, **required)
+        context = json.loads(args.publication_context.read_text()) if args.publication_context else None
+        metadata = render_badge(args.source_dir, args.output_dir, publication_context=context, **required)
         print(
             f"Published badge input: {metadata['status']} {metadata['passed']}/{metadata['total']}"
         )

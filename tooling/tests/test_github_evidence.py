@@ -4,6 +4,7 @@ import importlib.util
 import copy
 import io
 import json
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -207,6 +208,22 @@ class GitHubEvidenceV2Tests(unittest.TestCase):
         self.assertEqual(evidence["results"]["build"]["external-build"]["status"], "passed")
         self.assertNotIn("deep-sast", evidence["results"])
 
+    def test_no_wait_review_is_sampled_once_without_hiding_missing_evidence(self) -> None:
+        policy, profiles, catalog, providers = contracts()
+        contract = {"control_id": "ai-engineering-review", "provider_id": "codex-github-review",
+                    "provider_name": "Codex Code Review"}
+        with patch.object(MODULE, "expected_checks", return_value={}), \
+                patch.object(MODULE, "expected_reviews", return_value=[contract]), \
+                patch.object(MODULE, "collect_review_evidence", return_value={"producer": "Codex", "status": "not_run"}) as review, \
+                patch.object(MODULE.time, "monotonic", return_value=0), \
+                patch.object(MODULE.time, "sleep") as sleep:
+            evidence = MODULE.collect_checks("owner/repo", "abc123", "token", policy, profiles, catalog,
+                                             providers, "change", wait_seconds=1800, pull_request_number=17,
+                                             no_wait_providers={"codex-github-review"})
+        review.assert_called_once()
+        sleep.assert_not_called()
+        self.assertEqual(evidence["results"]["ai-engineering-review"]["codex-github-review"]["status"], "not_run")
+
     def test_collects_codex_review_only_for_exact_head_and_bot_identity(self) -> None:
         policy, profiles, catalog, providers = contracts()
         for control_id in list(policy["overrides"]["change"]):
@@ -356,6 +373,205 @@ class GitHubEvidenceV2Tests(unittest.TestCase):
                 self.assertEqual(counts[names[-1]], 6)
                 status = result["results"][names[0]][names[0]]["status"]
                 self.assertEqual(status, {"unchanged": "passed", "failed": "failed"}.get(final_change, "not_run"))
+
+    def test_absent_selected_no_wait_providers_remain_visible_without_sleep(self) -> None:
+        policy, profiles, catalog, providers = contracts()
+        with patch.object(MODULE, "enumerate_check_runs", return_value=[]) as enumerate_checks, \
+                patch.object(MODULE.time, "sleep") as sleep:
+            evidence = MODULE.collect_checks(
+                "owner/repo", "abc123", "token", policy, profiles, catalog, providers,
+                "change", wait_seconds=1800,
+                no_wait_providers={"github-build", "external-build"},
+            )
+        sleep.assert_not_called()
+        self.assertEqual(enumerate_checks.call_count, 2)
+        for provider_id in ("github-build", "external-build"):
+            result = evidence["results"]["build"][provider_id]
+            self.assertEqual(result["status"], "not_run")
+            self.assertIn("Waiting is disabled", result["reason"])
+
+    def test_explicit_activation_is_independent_of_no_wait(self) -> None:
+        policy, profiles, catalog, providers = contracts()
+        for state in ("disabled", "not_configured", "awaiting_manual_run"):
+            with patch.object(MODULE, "enumerate_check_runs", return_value=[]):
+                evidence = MODULE.collect_checks(
+                    "owner/repo", "abc123", "token", policy, profiles, catalog, providers,
+                    "change", provider_activation={"github-build": state})
+            result = evidence["results"]["build"]["github-build"]
+            self.assertEqual(result["status"], "not_run")
+            self.assertTrue(result["reason"].startswith("Provider activation:"))
+        with self.assertRaises(ValueError):
+            MODULE.collect_checks("owner/repo", "abc123", "token", policy, profiles, catalog,
+                                  providers, "change", provider_activation={"github-build": "passed"})
+
+    def test_snyk_no_wait_keeps_missing_evidence_and_policy_decision(self) -> None:
+        for mode, status, decision in (("advisory", "ORANGE", "allow"), ("enforced", "RED", "block")):
+            with self.subTest(mode=mode):
+                policy, profiles, catalog, providers = contracts()
+                policy["overrides"]["change"].update({
+                    "build": "not_activated", "deep-sast": mode,
+                    "dependency-vulnerability": mode,
+                })
+                providers["selections"]["deep-sast"] = {"authoritative": "snyk-code", "supplemental": []}
+                original = copy.deepcopy((policy, profiles, catalog, providers))
+                expected = MODULE.expected_checks(policy, profiles, catalog, providers, "change")
+                self.assertEqual(set(expected), {"Snyk Code", "Snyk Open Source"})
+                with patch.object(MODULE, "enumerate_check_runs", return_value=[]), \
+                        patch.object(MODULE.time, "sleep") as sleep:
+                    evidence = MODULE.collect_checks(
+                        "owner/repo", "abc123", "token", policy, profiles, catalog, providers,
+                        "change", wait_seconds=1800,
+                        no_wait_providers={"snyk-code", "snyk-open-source"},
+                    )
+                sleep.assert_not_called()
+                self.assertEqual((policy, profiles, catalog, providers), original)
+                self.assertEqual(MODULE.expected_checks(policy, profiles, catalog, providers, "change"), expected)
+                for control, provider in (("deep-sast", "snyk-code"), ("dependency-vulnerability", "snyk-open-source")):
+                    self.assertEqual(evidence["results"][control][provider]["status"], "not_run")
+                    self.assertIn("Waiting is disabled", evidence["results"][control][provider]["reason"])
+                result = MODULE.evaluator_module().evaluate(
+                    policy, profiles, catalog, providers, evidence, "change", "abc123", "git-commit"
+                )
+                self.assertEqual((result["status"], result["decision"]), (status, decision))
+
+    def test_no_wait_validates_provider_ids_but_allows_unselected_declared_provider(self) -> None:
+        policy, profiles, catalog, providers = contracts()
+        with patch.object(MODULE, "enumerate_check_runs", return_value=[]) as enumerate_checks:
+            with self.assertRaises(ValueError):
+                MODULE.collect_checks(
+                    "owner/repo", "abc123", "token", policy, profiles, catalog, providers,
+                    "change", no_wait_providers={"typo-snyk-code"},
+                )
+            enumerate_checks.assert_not_called()
+            evidence = MODULE.collect_checks(
+                "owner/repo", "abc123", "token", policy, profiles, catalog, providers,
+                "change", no_wait_providers={"snyk-code"},
+            )
+        self.assertNotIn("deep-sast", evidence["results"])
+        self.assertNotIn("Waiting is disabled", evidence["results"]["build"]["github-build"]["reason"])
+
+    def test_no_wait_still_waits_for_existing_queued_or_running_check(self) -> None:
+        policy, profiles, catalog, providers = contracts()
+        for status in ("queued", "in_progress"):
+            with self.subTest(status=status):
+                counts = {}
+
+                def enumerate_checks(repo, revision, token, name):
+                    counts[name] = counts.get(name, 0) + 1
+                    if name == "External Build":
+                        return []
+                    if counts[name] == 1:
+                        return [check_run(name, 101, status=status, conclusion=None)]
+                    return [check_run(name, 101)]
+
+                with patch.object(MODULE, "enumerate_check_runs", side_effect=enumerate_checks), \
+                        patch.object(MODULE, "_request", side_effect=request_for({}, {101: "Build"})), \
+                        patch.object(MODULE.time, "monotonic", return_value=0), \
+                        patch.object(MODULE.time, "sleep") as sleep:
+                    evidence = MODULE.collect_checks(
+                        "owner/repo", "abc123", "token", policy, profiles, catalog, providers,
+                        "change", wait_seconds=30, trusted_base_revision="base456",
+                        no_wait_providers={"github-build", "external-build"},
+                    )
+                sleep.assert_called_once_with(10)
+                self.assertEqual(evidence["results"]["build"]["github-build"]["status"], "passed")
+
+    def test_no_wait_absence_is_refreshed_after_another_provider_finishes(self) -> None:
+        policy, profiles, catalog, providers = contracts()
+        counts = {}
+
+        def enumerate_checks(repo, revision, token, name):
+            counts[name] = counts.get(name, 0) + 1
+            if name == "Build":
+                return [] if counts[name] == 1 else [check_run(name, 101)]
+            return [check_run(name, 102, app_slug="external-build",
+                              status="in_progress" if counts[name] == 1 else "completed",
+                              conclusion=None if counts[name] == 1 else "success")]
+
+        with patch.object(MODULE, "enumerate_check_runs", side_effect=enumerate_checks), \
+                patch.object(MODULE, "_request", side_effect=request_for({}, {101: "Build"})), \
+                patch.object(MODULE.time, "monotonic", return_value=0), \
+                patch.object(MODULE.time, "sleep") as sleep:
+            evidence = MODULE.collect_checks(
+                "owner/repo", "abc123", "token", policy, profiles, catalog, providers,
+                "change", wait_seconds=30, trusted_base_revision="base456",
+                no_wait_providers={"github-build"},
+            )
+        sleep.assert_called_once_with(10)
+        self.assertEqual(counts, {"Build": 2, "External Build": 3})
+        self.assertEqual(evidence["results"]["build"]["github-build"]["status"], "passed")
+        self.assertEqual(evidence["results"]["build"]["external-build"]["status"], "passed")
+
+    def test_no_wait_does_not_skip_wait_for_other_absent_provider(self) -> None:
+        policy, profiles, catalog, providers = contracts()
+        with patch.object(MODULE, "enumerate_check_runs", return_value=[]), \
+                patch.object(MODULE.time, "monotonic", return_value=0), \
+                patch.object(MODULE.time, "sleep") as sleep:
+            evidence = MODULE.collect_checks(
+                "owner/repo", "abc123", "token", policy, profiles, catalog, providers,
+                "change", wait_seconds=20, no_wait_providers={"github-build"},
+            )
+        self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(10)])
+        missing = evidence["results"]["build"]["external-build"]
+        self.assertEqual(missing["status"], "not_run")
+        self.assertNotIn("Waiting is disabled", missing["reason"])
+
+    def test_no_wait_does_not_replace_provenance_or_api_failure_diagnostics(self) -> None:
+        policy, profiles, catalog, providers = contracts()
+        for failure, expected_reason in (("wrong-app", "declared app"), ("duplicate", "Duplicate"), ("api", "enumeration")):
+            with self.subTest(failure=failure):
+                def enumerate_checks(repo, revision, token, name):
+                    if failure == "api":
+                        raise URLError("offline")
+                    if failure == "wrong-app":
+                        return [check_run(name, 101, app_slug="untrusted")]
+                    app = "external-build" if name == "External Build" else "github-actions"
+                    return [check_run(name, 101, app_slug=app), check_run(name, 102, app_slug=app)]
+
+                with patch.object(MODULE, "enumerate_check_runs", side_effect=enumerate_checks), \
+                        patch.object(MODULE.time, "sleep") as sleep:
+                    evidence = MODULE.collect_checks(
+                        "owner/repo", "abc123", "token", policy, profiles, catalog, providers,
+                        "change", wait_seconds=1800,
+                        no_wait_providers={"github-build", "external-build"},
+                        provider_activation={"github-build": "disabled"},
+                    )
+                sleep.assert_not_called()
+                result = evidence["results"]["build"]["github-build"]
+                self.assertEqual(result["status"], "not_run")
+                self.assertIn(expected_reason, result["reason"])
+                self.assertNotIn("Waiting is disabled", result["reason"])
+
+    def test_cli_accepts_repeatable_no_wait_provider_without_changing_wait_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "evidence.json"
+            evidence = {"version": 2, "subject": {"type": "git-commit", "revision": "abc123"}, "results": {}}
+            args = ["github_evidence.py", "--repo", "owner/repo", "--revision", "abc123", "--token", "test",
+                    "--trusted-base-revision", "base456", "--trusted-workflow-ref", "refs/heads/main",
+                    "--output", str(output), "--wait-seconds", "1800",
+                    "--no-wait-provider", "snyk-code", "--no-wait-provider", "snyk-open-source"]
+            with patch.object(MODULE.sys, "argv", args), patch.object(MODULE, "load", return_value={}), \
+                    patch.object(MODULE, "collect_checks", return_value=evidence) as collect, \
+                    patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(MODULE.main(), 0)
+            self.assertEqual(collect.call_args.kwargs["no_wait_providers"], {"snyk-code", "snyk-open-source"})
+            self.assertEqual(collect.call_args.kwargs["wait_seconds"], 1800)
+            self.assertEqual(json.loads(output.read_text()), evidence)
+
+    def test_cli_rejects_unknown_no_wait_provider_without_writing_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "evidence.json"
+            args = ["github_evidence.py", "--repo", "owner/repo", "--revision", "abc123", "--token", "test",
+                    "--trusted-base-revision", "base456", "--trusted-workflow-ref", "refs/heads/main",
+                    "--output", str(output), "--no-wait-provider", "typo-snyk-code"]
+            with patch.object(MODULE.sys, "argv", args), \
+                    patch.object(MODULE, "load", side_effect=contracts()), \
+                    patch.object(MODULE, "enumerate_check_runs") as enumerate_checks, \
+                    patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertEqual(MODULE.main(), 2)
+            enumerate_checks.assert_not_called()
+            self.assertIn("typo-snyk-code", stderr.getvalue())
+            self.assertFalse(output.exists())
 
     def test_final_refresh_does_not_restart_expired_wait(self) -> None:
         policy, profiles, catalog, providers = contracts()
@@ -1979,6 +2195,173 @@ class SelfReportedMeasurementsTests(unittest.TestCase):
                     trusted_base_revision="base456", trusted_workflow_ref="refs/heads/main")
                 expected = {**baseline, "measurements": measurements} if measurements else baseline
                 self.assertEqual(result, expected)
+
+
+
+
+class ScopeConsensusTests(unittest.TestCase):
+    def setUp(self):
+        self.contract = {**artifact_contract(provider_id="repository-change-scope"),
+                         "control_ids": ["change-scope"]}
+        self.checks = []
+        self.runs = {}
+        self.documents = {}
+        self.listings = {}
+        for number, run_id in enumerate((101, 205, 309), 1):
+            self.checks.append({**check_run("Probe", run_id, check_id=run_id + 1000),
+                                "external_id": f"custom:{run_id}:abc123",
+                                "details_url": f"https://github.com/owner/repo/runs/{run_id + 1000}"})
+            self.runs[run_id] = {**workflow_run(run_id), "workflow_id": 10,
+                                 "run_number": number, "run_attempt": 1, "status": "completed"}
+            self.documents[run_id] = {**artifact_document(run_id, provider_id="repository-change-scope"),
+                "metrics": {"files": 1, "added_lines": 84, "changed_lines": 84,
+                    "max_added_lines_per_file": 84, "binary_files": 0,
+                    "total_files": 2, "total_added_lines": 92, "total_changed_lines": 92,
+                    "excluded_files": 1, "excluded_added_lines": 8,
+                    "excluded_changed_lines": 8, "excluded_binary_files": 0},
+                "thresholds": {"max_files": 12, "max_added_lines": 300,
+                    "max_changed_lines": 500, "max_added_lines_per_file": 150}}
+            self.listings[run_id] = {"total_count": 1, "artifacts": [run_artifact(run_id, artifact_id=run_id)]}
+
+    def collect(self, checks=None, snapshots=None):
+        def request(url, token):
+            if "artifacts?" in url:
+                return self.listings[int(url.split("/runs/")[1].split("/")[0])]
+            return self.runs[int(url.rsplit("/", 1)[1])]
+        with mock.patch.object(MODULE, "expected_checks", return_value={"Probe": self.contract}), \
+             mock.patch.object(MODULE, "expected_reviews", return_value=[]), \
+             mock.patch.object(MODULE, "enumerate_check_runs", return_value=self.checks if checks is None else checks, side_effect=snapshots), \
+             mock.patch.object(MODULE.time, "monotonic", return_value=0), \
+             mock.patch.object(MODULE.time, "sleep"), \
+             mock.patch.object(MODULE, "_request", side_effect=request) as requests, \
+             mock.patch.object(MODULE, "_request_bytes", side_effect=lambda url, token: artifact_archive(
+                 self.documents[int(url.split("/artifacts/")[1].split("/")[0])])) as downloads:
+            result = MODULE.collect_checks("owner/repo", "abc123", "token", {}, {}, {},
+                {"providers": {"repository-change-scope": {"display_name": "PR size"}}}, "change",
+                trusted_base_revision="base456", trusted_workflow_ref="refs/heads/main",
+                wait_seconds=10 if snapshots else 0)
+        return result["results"]["change-scope"]["repository-change-scope"], requests.call_count, downloads.call_count
+
+    def test_unanimous_passes_prove_all_runs_and_select_latest_independent_of_order(self):
+        for checks in (self.checks, list(reversed(self.checks))):
+            result, requests, downloads = self.collect(checks)
+            self.assertEqual(result["status"], "passed")
+            self.assertEqual((requests, downloads), (6, 3))
+            self.assertTrue(result["evidence"][0].endswith("; https://github.com/owner/repo/actions/runs/309"))
+            for run_id in self.runs:
+                self.assertIn(f"https://github.com/owner/repo/actions/runs/{run_id}", " ".join(result["evidence"]))
+            self.assertEqual(result["change_scope"]["metrics"], self.documents[309]["metrics"])
+
+    def test_public_link_uses_verified_representative_not_rewritten_details_url(self):
+        self.checks[-1]["details_url"] = "https://github.com/owner/repo/actions/runs/999999"
+        result, _, _ = self.collect()
+        spec = importlib.util.spec_from_file_location("scope_renderer", ROOT / "tooling/render_scorecard_badge.py")
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+        provider = {"id": "repository-change-scope"}
+        links = renderer._provider_links({"configured_provider": provider, "authoritative_provider": provider,
+            "effective_mode": "advisory", "evidence_status": "passed", "authoritative_result": result},
+            "PR size", "owner/repo", "abc123")
+        self.assertEqual(links["provider_run_url"], "https://github.com/owner/repo/actions/runs/309")
+
+    def test_unanimous_failures_remain_failed(self):
+        for document in self.documents.values():
+            document["status"] = "failed"
+            document["thresholds"]["max_added_lines"] = 50
+        self.assertEqual(self.collect()[0]["status"], "failed")
+
+    def test_conflicts_and_unverifiable_candidates_stay_missing(self):
+        cases = [
+            ("run", "id", True), ("run", "id", None), ("run", "workflow_id", True),
+            ("run", "workflow_id", 99), ("run", "run_number", True), ("run", "run_number", 1),
+            ("run", "run_number", None), ("run", "run_attempt", 2), ("run", "run_attempt", True),
+            ("run", "status", "in_progress"), ("run", "path", ".github/workflows/evil.yml"),
+            ("doc", "head_sha", "wrong"), ("doc", "base_sha", "wrong"),
+            ("doc", "provider_id", "wrong"), ("doc", "repository", "other/repo"),
+            ("doc", "metrics", None), ("doc", "thresholds", None),
+            ("doc", "status", "not_run"), ("check", "id", True),
+            ("check", "status", "in_progress"), ("check", "head_sha", "wrong"),
+            ("check", "external_id", "custom:205:wrong"),
+        ]
+        for kind, key, value in cases:
+            with self.subTest(kind=kind, key=key, value=value):
+                self.setUp()
+                target = {"run": self.runs[205], "doc": self.documents[205], "check": self.checks[1]}[kind]
+                target[key] = value
+                self.assertEqual(self.collect()[0]["status"], "not_run")
+
+    def test_valid_but_differing_metrics_thresholds_or_status_are_ambiguous(self):
+        for change in ("metrics", "thresholds", "status"):
+            with self.subTest(change=change):
+                self.setUp()
+                document = self.documents[309]
+                if change == "metrics":
+                    document["metrics"]["excluded_added_lines"] += 1
+                    document["metrics"]["total_added_lines"] += 1
+                    document["metrics"]["excluded_changed_lines"] += 1
+                    document["metrics"]["total_changed_lines"] += 1
+                else:
+                    document["thresholds"]["max_added_lines"] = 50 if change == "status" else 301
+                    if change == "status":
+                        document["status"] = "failed"
+                self.assertEqual(self.collect()[0]["status"], "not_run")
+
+    def test_duplicate_run_or_check_identity_is_ambiguous(self):
+        for key, value in (("id", 1101), ("external_id", "custom:101:abc123")):
+            self.setUp()
+            self.checks[1][key] = value
+            self.assertEqual(self.collect()[0]["status"], "not_run")
+
+    def test_incomplete_or_app_shortcut_contract_does_not_enable_consensus(self):
+        for key, value in (("app_slug", "github-actions"), ("control_ids", ["change-scope", "build"]),
+                           ("external_id_prefix", None), ("artifact_member", None)):
+            self.setUp()
+            self.contract[key] = value
+            self.assertEqual(self.collect()[0]["status"], "not_run")
+
+    def test_artifact_and_api_failures_do_not_fall_back_to_success(self):
+        for mode in ("missing", "expired", "duplicate", "api"):
+            self.setUp()
+            if mode == "missing":
+                self.listings[205] = {"total_count": 0, "artifacts": []}
+            elif mode == "expired":
+                self.listings[205]["artifacts"][0]["expired"] = True
+            elif mode == "duplicate":
+                self.listings[205]["total_count"] = 2
+                self.listings[205]["artifacts"] *= 2
+            else:
+                with mock.patch.object(MODULE, "run_artifact_evidence", side_effect=URLError("unavailable")):
+                    self.assertEqual(self.collect()[0]["status"], "not_run")
+                continue
+            self.assertEqual(self.collect()[0]["status"], "not_run")
+
+    def test_final_refresh_rejects_late_conflict_or_enumeration_failure(self):
+        for final in (self.checks + [{**self.checks[0], "id": 999}], URLError("unavailable")):
+            result, _, _ = self.collect(snapshots=[[], self.checks, final])
+            self.assertEqual(result["status"], "not_run")
+
+    def test_candidate_limit_never_truncates_into_a_pass(self):
+        result, requests, downloads = self.collect(checks=self.checks * 34)
+        self.assertEqual(result["status"], "not_run")
+        self.assertIn("Too many", result["reason"])
+        self.assertEqual((requests, downloads), (0, 0))
+
+    def test_output_provenance_is_cleared_on_invalid_proof(self):
+        output = {"id": 101, "workflow_id": 10, "run_number": 1, "run_attempt": 1, "status": "completed"}
+        result = MODULE.proven_check_evidence(
+            "owner/repo", "abc123", "token", self.contract, {**self.checks[0], "head_sha": "wrong"},
+            "PR size", trusted_base_revision="base456", trusted_workflow_ref="refs/heads/main",
+            _run_provenance=output)
+        self.assertEqual(result["status"], "not_run")
+        self.assertEqual(output, {})
+
+    def test_generic_duplicates_remain_ambiguous_without_api_calls(self):
+        self.contract["provider_id"] = "other"
+        result = MODULE.scope_consensus_evidence(
+            "owner/repo", "abc123", "token", self.contract, self.checks, "Other",
+            "base456", "refs/heads/main")
+        self.assertEqual(result["status"], "not_run")
+        self.assertIn("ambiguous", result["reason"])
 
 
 if __name__ == "__main__":
