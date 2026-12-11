@@ -257,7 +257,7 @@ class CredentialedWorkflowTests(unittest.TestCase):
                     self.assertEqual(len(re.findall(r"secrets\.", job)), 1)
                     self.assertIn("ref: ${{ github.sha }}\n          path: trusted\n", job)
                     self.assertIn("ref: ${{ needs.resolve.outputs.head_sha }}\n          path: candidate\n", job)
-                    self.assertIn("needs.resolve.outputs.same_repository == 'true' }}\n        uses: actions/checkout@", job)
+                    self.assertIn("if: ${{ github.event.workflow_run.head_repository.full_name == github.repository && env.WITHHELD == '' && needs.resolve.outputs.same_repository == 'true' }}\n        uses: actions/checkout@", job)
                     self.assertIn("needs.resolve.outputs.current == 'true'", job)
                     candidate = job.split("path: candidate\n", 1)[1].split("\n      - name:", 1)[0]
                     self.assertIn("persist-credentials: false", candidate)

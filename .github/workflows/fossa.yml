@@ -98,7 +98,8 @@ jobs:
           done
       - name: Check out the pull request head as data
         # Same-repository heads only: fork heads never share a job with provider credentials.
-        if: ${{ env.WITHHELD == '' && needs.resolve.outputs.same_repository == 'true' }}
+        # The event field is set by GitHub, so code scanning can verify the gate.
+        if: ${{ github.event.workflow_run.head_repository.full_name == github.repository && env.WITHHELD == '' && needs.resolve.outputs.same_repository == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.resolve.outputs.head_sha }}
