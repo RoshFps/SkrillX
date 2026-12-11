@@ -15,6 +15,10 @@ or evidence contracts require a major release and migration guidance.
   default-branch files; the shared `proof-resolve-pull-request.yml` job looks
   the pull request up from the API and confirms its head. The evidence
   collector, provider binding and badge reconciler accept `workflow_run` runs.
+- Move Snyk, FOSSA and AI PR Review off `pull_request_target` the same way. Each
+  credentialed job checks out the pull-request head, as data only, solely when
+  the resolved head is in this repository, so fork heads never share a job with
+  provider credentials.
 
 Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
 

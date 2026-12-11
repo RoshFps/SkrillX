@@ -2,8 +2,9 @@
 # Proof installer-owned runtime.
 """Bind a credentialed provider result to its workflow run and describe the check run that reports it.
 
-The Snyk, FOSSA, and AI PR Review workflows run on ``pull_request_target``, so
-GitHub always takes the workflow and this runtime from the default branch.
+The Snyk, FOSSA, and AI PR Review workflows start from ``workflow_run`` after
+"Proof PR Trigger", so GitHub always takes the workflow and this runtime from
+the default branch.
 Their jobs hold a provider credential and read the pull-request head only as
 data. Each job reports its result twice, with the same content:
 

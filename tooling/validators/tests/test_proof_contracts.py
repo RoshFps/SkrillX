@@ -87,7 +87,8 @@ class ProofContractValidationTests(unittest.TestCase):
                 text = (ROOT / template).read_text(encoding="utf-8")
                 # The adapter that receives the credential comes from the default branch, never
                 # from the pull request, and reads the head checkout as data only.
-                self.assertIn("pull_request_target:", text)
+                self.assertIn("workflows: [Proof PR Trigger]", text)
+                self.assertNotIn("pull_request_target:", text)
                 self.assertNotIn("\n  pull_request:", text)
                 self.assertIn("ref: ${{ github.sha }}\n          path: trusted", text)
                 self.assertIn("path: candidate", text)

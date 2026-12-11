@@ -231,9 +231,13 @@ class CredentialedWorkflowTests(unittest.TestCase):
             text = (ROOT / "workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 trigger = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
-                self.assertEqual(trigger.strip(), "pull_request_target:\n    types: [opened, synchronize, reopened]")
+                # workflow_run always runs the default-branch file; the
+                # pull_request_target trigger is blocked in public repositories.
+                self.assertEqual(trigger.strip(), "workflow_run:\n    workflows: [Proof PR Trigger]\n    types: [completed]")
                 self.assertIn("\npermissions: {}\n", text)
                 self.assertNotIn("workflow_call", text)
+                self.assertNotIn("github.event.pull_request", text)
+                self.assertIn("    uses: ./.github/workflows/proof-resolve-pull-request.yml\n", text)
 
     def test_credentialed_jobs_read_the_head_as_data_from_the_protected_environment(self):
         providers = json.loads((ROOT / "policies" / "provider-config.yaml").read_text(encoding="utf-8"))["providers"]
@@ -252,7 +256,9 @@ class CredentialedWorkflowTests(unittest.TestCase):
                     self.assertIn("      contents: read\n      checks: write\n", job)
                     self.assertEqual(len(re.findall(r"secrets\.", job)), 1)
                     self.assertIn("ref: ${{ github.sha }}\n          path: trusted\n", job)
-                    self.assertIn("ref: ${{ github.event.pull_request.head.sha }}\n          path: candidate\n", job)
+                    self.assertIn("ref: ${{ needs.resolve.outputs.head_sha }}\n          path: candidate\n", job)
+                    self.assertIn("needs.resolve.outputs.same_repository == 'true' }}\n        uses: actions/checkout@", job)
+                    self.assertIn("needs.resolve.outputs.current == 'true'", job)
                     candidate = job.split("path: candidate\n", 1)[1].split("\n      - name:", 1)[0]
                     self.assertIn("persist-credentials: false", candidate)
                     for forbidden in ("PROOF_SETUP_COMMAND", "working-directory: candidate", "bash candidate",
@@ -269,7 +275,7 @@ class CredentialedWorkflowTests(unittest.TestCase):
                     self.assertIn('gh api --method POST "repos/${GITHUB_REPOSITORY}/check-runs"', job)
                     self.assertNotIn("PROOF_PROVIDERS_SCAN_FORKS", job)
                     self.assertNotIn("allow-unsafe-pr-checkout", job)
-                    self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && ", job)
+                    self.assertIn("needs.resolve.outputs.same_repository != 'true' && ", job)
                     self.assertLess(job.index("- name: Upload run-bound evidence"), job.index("check-runs"))
         self.assertEqual(credentialed, 7)
 

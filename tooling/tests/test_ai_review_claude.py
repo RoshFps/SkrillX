@@ -213,11 +213,14 @@ class AiPrReviewWorkflowTests(unittest.TestCase):
     def test_reviewers_run_from_the_default_branch_and_skip_when_unconfigured(self) -> None:
         template = (ROOT / "workflows" / "ai-pr-review.yml").read_text(encoding="utf-8")
         jobs = template.split("\njobs:\n", 1)[1].split("\n  consolidate:\n")
-        roles = jobs[0].split("\n\n  ")
+        resolve, *roles = jobs[0].split("\n\n  ")
+        # The first job resolves the pull request from the API and holds no secret.
+        self.assertIn("uses: ./.github/workflows/proof-resolve-pull-request.yml", resolve)
+        self.assertNotIn("secrets.", resolve)
         self.assertEqual(len(roles), 4)
         for job in roles:
             with self.subTest(job=job.splitlines()[0]):
-                self.assertIn("if: ${{ vars.AI_REVIEW_COMMAND != '' }}", job)
+                self.assertIn("if: ${{ vars.AI_REVIEW_COMMAND != '' && needs.resolve.outputs.current == 'true' }}", job)
                 self.assertIn("ref: ${{ github.sha }}\n          path: trusted", job)
                 review_step = job.split("id: review\n", 1)[1].split("\n      - name:", 1)[0]
                 self.assertIn("working-directory: trusted", review_step)
