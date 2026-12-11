@@ -2,8 +2,9 @@
 # Proof installer-owned runtime.
 """Bind a credentialed provider result to its workflow run and describe the check run that reports it.
 
-The Snyk, FOSSA, and AI PR Review workflows run on ``pull_request_target``, so
-GitHub always takes the workflow and this runtime from the default branch.
+The Snyk, FOSSA, and AI PR Review workflows start from ``workflow_run`` after
+"Proof PR Trigger", so GitHub always takes the workflow and this runtime from
+the default branch.
 Their jobs hold a provider credential and read the pull-request head only as
 data. Each job reports its result twice, with the same content:
 
@@ -114,13 +115,13 @@ def run_context(environment: dict[str, str]) -> dict[str, Any]:
     if (
         context["run_id"] is None
         or context["run_attempt"] is None
-        or context["event"] != "pull_request_target"
+        or context["event"] not in {"workflow_run", "pull_request_target"}
         or re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", context["repository"]) is None
         or SHA_PATTERN.fullmatch(context["base_sha"]) is None
         or SHA_PATTERN.fullmatch(context["head_sha"]) is None
         or not context["base_ref"].startswith("refs/heads/")
     ):
-        raise ValueError("a pull_request_target run with GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_REPOSITORY, "
+        raise ValueError("a workflow_run or pull_request_target run with GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_REPOSITORY, "
                          "BASE_SHA, BASE_REF, and HEAD_SHA is required")
     return context
 

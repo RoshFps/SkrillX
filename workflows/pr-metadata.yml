@@ -1,38 +1,63 @@
 # Proof installer-owned workflow.
 name: PR Metadata
 
+# Runs from the default branch after "Proof PR Trigger" completes, instead of
+# on pull_request_target, which GitHub blocks in public repositories. The pull
+# request is looked up again from the API; no candidate code is checked out.
 on:
-  pull_request_target:
-    types: [opened, edited, synchronize, reopened]
+  workflow_run:
+    workflows: [Proof PR Trigger]
+    types: [completed]
 
-permissions:
-  contents: read
-  checks: write
+permissions: {}
 
 concurrency:
-  group: pr-metadata-${{ github.repository }}-${{ github.event.pull_request.number }}
+  group: pr-metadata-${{ github.repository }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
 jobs:
+  resolve:
+    name: Resolve pull request
+    permissions:
+      pull-requests: read
+    uses: ./.github/workflows/proof-resolve-pull-request.yml
+
   pr-metadata:
     name: PR Metadata
+    needs: resolve
+    if: ${{ needs.resolve.outputs.current == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: read
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-      BASE_REF: ${{ github.event.pull_request.base.ref && format('refs/heads/{0}', github.event.pull_request.base.ref) || github.ref }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_NUMBER: ${{ needs.resolve.outputs.number }}
+      BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+      BASE_REF: ${{ needs.resolve.outputs.base_ref }}
+      HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
     steps:
       - name: Check out trusted Proof runtime
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.workflow_sha }}
           path: .proof-trusted
           persist-credentials: false
+      - name: Fetch the pull request title and body
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+            | jq --arg repo "${GITHUB_REPOSITORY}" '{repository: {full_name: $repo}, pull_request: .}' \
+            > "${RUNNER_TEMP}/pull-request-event.json"
+          if ! jq -e --arg sha "${HEAD_SHA}" '.pull_request.head.sha == $sha' "${RUNNER_TEMP}/pull-request-event.json" > /dev/null; then
+            echo "::error::Pull request #${PR_NUMBER} moved past ${HEAD_SHA}; a newer run evaluates it." >&2
+            exit 1
+          fi
       - name: Evaluate pull-request metadata
         id: evaluate
-        env:
-          EVENT_PATH: ${{ github.event_path }}
         run: |
           set -euo pipefail
           mkdir -p .artifacts/proof
@@ -51,7 +76,7 @@ jobs:
             mode="$(jq -er '.mode | select(. == "advisory" or . == "enforced" or . == "not_activated")' "${RUNNER_TEMP}/mode.json")"
           fi
           if revision="$(python3 .proof-trusted/.proof/validators/validate_pr_metadata.py \
-            --event "${EVENT_PATH}" \
+            --event "${RUNNER_TEMP}/pull-request-event.json" \
             --config .proof-trusted/.proof/pr-metadata.yaml \
             --output .artifacts/proof/pr-metadata-evidence.json)"; then
             status="$(jq -er '.results["pr-metadata"]["repository-pr-metadata"].status | select(. == "passed" or . == "failed")' .artifacts/proof/pr-metadata-evidence.json)"

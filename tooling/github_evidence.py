@@ -39,6 +39,11 @@ CHECK_RUNS_PER_PAGE = 100
 MAX_CHECK_RUN_PAGES = 10
 PULL_REQUEST_REVIEWS_PER_PAGE = 100
 MAX_PULL_REQUEST_REVIEW_PAGES = 10
+# Events whose runs execute the default-branch workflow file with the trusted
+# runtime. workflow_run replaces pull_request_target, which GitHub blocks by
+# default in public repositories; pull_request_target stays accepted for
+# repositories that still allow it.
+TRUSTED_PRODUCER_EVENTS = frozenset({"workflow_run", "pull_request_target"})
 ARTIFACT_STATUSES = {"passed", "failed", "blocked", "not_run"}
 
 
@@ -486,7 +491,7 @@ def run_artifact_evidence(
         return not_run(check_name, f"The evidence artifact member could not be safely parsed: {error}.")
     if document.get("version") != 1 or document.get("run_id") != run_id:
         return not_run(check_name, "The evidence artifact run binding is invalid.")
-    if document.get("event") != "pull_request_target":
+    if document.get("event") not in TRUSTED_PRODUCER_EVENTS:
         return not_run(check_name, "The evidence artifact event is invalid.")
     if document.get("base_sha") != trusted_base_revision:
         return not_run(check_name, "The evidence artifact base SHA is invalid.")
@@ -699,8 +704,8 @@ def proven_check_evidence(
         return not_run(check_name, "The GitHub Actions workflow run id does not match the check details URL.")
     event = workflow_run.get("event")
     if platform_proof_required:
-        if event != "pull_request_target":
-            return not_run(check_name, "Artifact-backed external-id evidence requires a pull_request_target workflow run.")
+        if event not in TRUSTED_PRODUCER_EVENTS:
+            return not_run(check_name, "Artifact-backed external-id evidence requires a default-branch workflow_run or pull_request_target run.")
         if not isinstance(trusted_base_revision, str) or not trusted_base_revision:
             return not_run(check_name, "Artifact-backed external-id evidence requires an exact trusted base revision.")
         if not isinstance(trusted_workflow_ref, str) or not trusted_workflow_ref:
@@ -712,7 +717,9 @@ def proven_check_evidence(
             return not_run(check_name, "The GitHub Actions workflow path/ref does not match the trusted provider contract.")
     elif not workflow_path_matches(workflow_path, workflow_run.get("path")):
         return not_run(check_name, "The GitHub Actions workflow path does not match the declared provider contract.")
-    if event not in {"pull_request", "pull_request_target"}:
+    if event not in {"pull_request", "pull_request_target"} and not (
+        platform_proof_required and event in TRUSTED_PRODUCER_EVENTS
+    ):
         return not_run(check_name, "The GitHub Actions workflow run is not associated with a pull request event.")
     if not platform_proof_required:
         pull_requests = workflow_run.get("pull_requests")
