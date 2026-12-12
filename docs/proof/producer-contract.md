@@ -276,12 +276,13 @@ provider contracts. For each check it verifies:
 - the declared workflow path when present, allowing GitHub's exact `@ref`
   suffix;
 - a `pull_request` workflow event with an exact workflow-run head SHA, or a
-  `pull_request_target` proof with an exact artifact-bound head association;
+  default-branch `workflow_run` (or legacy `pull_request_target`) proof with an
+  exact artifact-bound head association;
 - matching workflow-run revision and check-suite identity for native Actions
   checks; and
 - the declared external-ID prefix when the provider requires one.
 
-For a custom PR-head check published by a trusted `pull_request_target` probe,
+For a custom PR-head check published by a trusted `workflow_run` probe,
 the external ID and details URL bind the custom check to the exact workflow run.
 The collector does not equate that custom check suite with the probe workflow's
 separate base-SHA suite.

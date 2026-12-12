@@ -84,7 +84,7 @@ selected.
 
 `SNYK_TOKEN` never shares a job or a runner with pull-request code:
 
-- The workflow runs on `pull_request_target`, so GitHub takes it and the
+- The workflow starts from `workflow_run` after `Proof PR Trigger`, so GitHub takes it and the
   `.proof` runtime from the default branch. A pull request that edits
   `.github/workflows/snyk.yml` or `.proof/adapter.py` changes nothing until it
   is merged.

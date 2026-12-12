@@ -85,7 +85,7 @@ not selected.
 
 `FOSSA_API_KEY` never shares a job or a runner with pull-request code:
 
-- The workflow runs on `pull_request_target`, so GitHub takes it and the
+- The workflow starts from `workflow_run` after `Proof PR Trigger`, so GitHub takes it and the
   `.proof` runtime from the default branch.
 - The key is a secret of the `proof-providers` environment, which only the
   default branch can use.
