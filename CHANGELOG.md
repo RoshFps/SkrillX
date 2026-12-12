@@ -19,6 +19,9 @@ or evidence contracts require a major release and migration guidance.
   credentialed job checks out the pull-request head, as data only, solely when
   the resolved head is in this repository, so fork heads never share a job with
   provider credentials.
+- Move Dependabot Verification and Secret Scan off `pull_request_target`; no
+  Proof workflow uses it any more. Update the provider, Proof and quickstart
+  documentation to describe the `workflow_run` path.
 
 Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
 

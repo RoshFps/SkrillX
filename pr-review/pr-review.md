@@ -75,7 +75,7 @@ no counts. Only counts are published, never finding text or evidence.
 The adapter must exit non-zero when it cannot complete the review or when
 unresolved `P0`/`P1` findings are present. This keeps the review outcome
 truthful without granting it merge authority. The shared workflow
-(`workflows/ai-pr-review.yml`) runs on `pull_request_target` and runs
+(`workflows/ai-pr-review.yml`) starts from `workflow_run` after `Proof PR Trigger` and runs
 `AI_REVIEW_COMMAND` from the default branch, with `ANTHROPIC_API_KEY` from the
 `proof-providers` environment, so a pull request cannot change or run code
 next to the key. An optional `AI_REVIEW_SETUP_COMMAND` installs the default
