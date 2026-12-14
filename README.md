@@ -242,6 +242,28 @@ advisory-only. Agent-driven functional QA is an opt-in capability whose
 workflow the [`qa-bootstrap` skill](skills/qa-bootstrap/SKILL.md) generates. See
 [provider and control setup](docs/proof/control-setup.md).
 
+### Bring your own Snyk and FOSSA keys
+
+SkrillX never ships provider credentials, and this repository does not store
+any. The Snyk and FOSSA workflows run only in your repository, with keys you
+add yourself:
+
+1. Create a Snyk API token and, if you want license scanning, a FOSSA API key
+   in your own accounts.
+2. In your repository, open **Settings > Secrets and variables > Actions** and
+   add them as secrets named `SNYK_TOKEN` and `FOSSA_API_KEY`. Never commit a key
+   to a file, workflow or pull request.
+3. Under **Variables** on the same page, set `SNYK_CODE_ENABLED`,
+   `SNYK_OPEN_SOURCE_ENABLED` and `FOSSA_ENABLED` to `true` for the scans you
+   want. Set a variable to `false` to switch that scan off.
+
+The credentialed jobs run from your default branch through `workflow_run`.
+They check out a pull request's head only when it comes from the same
+repository, so pull requests from forks never run next to your keys. Without
+a key, the check reports `credential-missing` and is never counted as passed.
+See the [Snyk](docs/providers/snyk.md) and [FOSSA](docs/providers/fossa.md)
+guides for details.
+
 ## Status vocabulary
 
 🟢 **GREEN**: authoritative pass. 🟠 **ORANGE**: advisory gap.
