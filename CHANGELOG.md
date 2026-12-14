@@ -8,32 +8,9 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
-- Fresh `skrillx init` defaults to a lean starter installation
-  (`--install-set starter`): Proof, the starter skills, the Core workflows and
-  their `workflow_run` helpers. QA orchestration needs explicit adoption, and
-  existing installations without `install_set` keep full behavior.
-- `skrillx doctor` lists all 33 checks with their selection, local
-  configuration gaps, credential names and whether evidence is bound to `HEAD`,
-  without running producers. A generated [activation index](docs/activation.md)
-  covers every check, and a [reading evidence guide](docs/proof/reading-evidence.md)
-  explains scorecard results.
-- The documentation validator satisfies mappings only from Git-tracked files,
-  still link-checks new untracked documents, skips generated and dependency
-  trees, and fails when Git cannot list files instead of widening the scan.
+## [2.3.0] - 2026-12-14
 
-- Upgrade the published PR scorecard. It lists all 33 built-in checks near the
-  top, grouped as selected, available to adopt and relevant later. Each check
-  shows its configured provider, links to that provider's configuration and
-  latest run at the evaluated revision, and uses clearer statuses (selected
-  versus advisory, passed, failed, unverified) with zero counts hidden. Missing
-  or ambiguous evidence gets a fixed explanation of what to check next, never
-  free-form text from the run. The page warns when the published snapshot is
-  older than the latest run and offers a refresh.
-- The scorecard collector no longer waits for providers that are switched off
-  (`SNYK_CODE_ENABLED`, `SNYK_OPEN_SOURCE_ENABLED`, `FOSSA_ENABLED` set to
-  `false`, no `SONAR_HOST_URL` or `AI_REVIEW_COMMAND`), records why they have
-  no result, and reconciles repeated PR-size evidence for the same revision.
-  The scorecard workflow keeps the `workflow_run` trigger.
+### CI security: off `pull_request_target`
 
 - Move Proof Scorecard, PR Metadata and PR Change Scope off `pull_request_target`,
   which GitHub now blocks in public repositories by default. A new
@@ -49,19 +26,54 @@ or evidence contracts require a major release and migration guidance.
 - Move Dependabot Verification and Secret Scan off `pull_request_target`; no
   Proof workflow uses it any more. Update the provider, Proof and quickstart
   documentation to describe the `workflow_run` path.
-- Bump scanner action pins in the installed workflows, the shipped templates
-  and the demo: `github/codeql-action` v4.39.5, `SonarSource/sonarqube-scan-action`
-  v8.5.1, `actions/dependency-review-action` v5.0.1.
 
-Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
+### Scorecard
+
+- Upgrade the published PR scorecard. It lists all 33 built-in checks near the
+  top, grouped as selected, available to adopt and relevant later. Each check
+  shows its configured provider, links to that provider's configuration and
+  latest run at the evaluated revision, and uses clearer statuses (selected
+  versus advisory, passed, failed, unverified) with zero counts hidden. Missing
+  or ambiguous evidence gets a fixed explanation of what to check next, never
+  free-form text from the run. The page warns when the published snapshot is
+  older than the latest run and offers a refresh.
+- The scorecard collector no longer waits for providers that are switched off
+  (`SNYK_CODE_ENABLED`, `SNYK_OPEN_SOURCE_ENABLED`, `FOSSA_ENABLED` set to
+  `false`, no `SONAR_HOST_URL` or `AI_REVIEW_COMMAND`), records why they have
+  no result, and reconciles repeated PR-size evidence for the same revision.
+  The scorecard workflow keeps the `workflow_run` trigger.
+
+### Starter installation and activation
+
+- Fresh `skrillx init` defaults to a lean starter installation
+  (`--install-set starter`): Proof, the starter skills, the Core workflows and
+  their `workflow_run` helpers. QA orchestration needs explicit adoption, and
+  existing installations without `install_set` keep full behavior.
+- `skrillx doctor` lists all 33 checks with their selection, local
+  configuration gaps, credential names and whether evidence is bound to `HEAD`,
+  without running producers. A generated [activation index](docs/activation.md)
+  covers every check, and a [reading evidence guide](docs/proof/reading-evidence.md)
+  explains scorecard results.
+- The documentation validator satisfies mappings only from Git-tracked files,
+  still link-checks new untracked documents, skips generated and dependency
+  trees, and fails when Git cannot list files instead of widening the scan.
+
+### Hardening
 
 - Handle fork pull request metadata and producer workflows more safely.
 - Reject invalid skill names and symlinked destinations, install without `rsync`,
   and restore the original skill if a replacement fails.
 - Add optional defensive quality checks.
 - Isolate coverage Git processes in tests, and page through PR reviews in the demo.
+- Bump scanner action pins in the installed workflows, the shipped templates
+  and the demo: `github/codeql-action` v4.39.5, `SonarSource/sonarqube-scan-action`
+  v8.5.1, `actions/dependency-review-action` v5.0.1.
+- Clear a CodeQL clear-text storage false positive in the doctor tests; the
+  fixture held secret names, not values.
+- Exclude the deliberately unsafe Semgrep TLS rule fixtures from CodeQL analysis.
+  No shipped code disables certificate validation.
 
-Fixes found by running SkrillX on other repositories:
+### Fixes found by running SkrillX on other repositories
 
 - The documentation validator skips Git-ignored files, so `node_modules/` and
   `.venv/` documents no longer fail `skrillx check`.
@@ -74,6 +86,18 @@ Fixes found by running SkrillX on other repositories:
   recorded in `toolkit.toml` (Codex only when none are recorded).
 - `skrillx discover` proposes lint, build, and test commands from an existing
   workflow's `run:` steps when no Python or Node project is detected.
+
+### Documentation
+
+- Explain how to bring your own Snyk and FOSSA keys, and how to switch those
+  providers off (`SNYK_CODE_ENABLED`, `SNYK_OPEN_SOURCE_ENABLED`,
+  `FOSSA_ENABLED` set to `false`).
+
+### Upgrading
+
+- Re-run the installer to pick up the new Proof workflows. `workflow_run` only
+  runs workflow files from the default branch, so the new triggers take effect
+  on the first pull request opened after the upgrade merges.
 
 ## [2.2.0] - 2026-10-17
 
