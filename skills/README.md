@@ -173,7 +173,8 @@ install only the skills they actually need.
 - Use `skill-installer` to install or refresh canonical skills locally.
 - Use `toolkit-setup` to install, diagnose, or refresh the whole toolkit
   through the shared `skrillx` CLI; it runs the same discovery and
-  installation code as the CLI and the GitHub starter workflow.
+  installation code as the CLI and the GitHub starter workflow. Fresh installs
+  use the starter set (Proof and starter skills) unless `--install-set full` is chosen.
 
 ## Support Bundle
 

@@ -372,7 +372,9 @@ tag you supply, verifies it against the SHA-256 you supply, runs
 `skrillx init --preview` into the job summary, and, when `apply=true`,
 commits the installation to an `skrillx/setup-<tag>` branch and opens a
 pull request with `gh`. Discovered repository commands appear in the preview
-as `gh variable set` lines; the workflow never writes them into the tree.
+as `gh variable set` lines; the workflow never writes them into the tree. Its
+`components` input defaults to `proof,skills`, matching the starter
+installation; add `qa` to adopt QA orchestration explicitly.
 
 The checkout does not persist credentials. The workflow token is exposed only
 to the `git push` and `gh pr create` commands, never to the downloaded archive
