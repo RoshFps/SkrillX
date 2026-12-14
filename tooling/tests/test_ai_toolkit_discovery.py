@@ -198,6 +198,40 @@ class DiscoveryTests(unittest.TestCase):
         rendered = discovery.render(found)
         self.assertIn("Existing integrations", rendered)
         self.assertIn("not owned by the installer: .github/workflows/sonar.yml", rendered)
+        self.assertNotIn("Proof installs its own", rendered)
+
+    def test_commands_from_existing_workflow_when_no_language_is_detected(self):
+        self.write(".github/workflows/ci.yml", (
+            "name: ci\njobs:\n  lint:\n    steps:\n"
+            "      - name: shellcheck\n        run: shellcheck -S warning scripts/*.sh\n"
+            "      - run: yamllint -c .yamllint.yml .github\n"
+            "      - run: |\n          docker compose config -q\n"
+            "      - run: docker build -t agent web01/agent\n"
+            "      - run: make ${{ matrix.target }}\n"
+        ))
+        found = discovery.discover(self.target, environment={"HOME": str(self.target)})
+        commands = found["commands"]
+        self.assertEqual(commands["format-and-lint"]["command"],
+                         "shellcheck -S warning scripts/*.sh && yamllint -c .yamllint.yml .github")
+        self.assertEqual(commands["build"]["command"], "docker build -t agent web01/agent")
+        self.assertEqual(commands["build"]["source"], "existing workflow .github/workflows/ci.yml")
+        self.assertNotIn("unit-tests", commands)
+        self.assertIn("commands below come from your existing workflows", discovery.render(found))
+
+    def test_language_commands_win_over_existing_workflow_commands(self):
+        self.write("package.json", '{"scripts": {"lint": "eslint ."}}')
+        self.write(".github/workflows/ci.yml", "jobs:\n  a:\n    steps:\n      - run: shellcheck x.sh\n")
+        found = discovery.discover(self.target, environment={"HOME": str(self.target)})
+        self.assertEqual(found["commands"]["format-and-lint"]["command"], "npm run lint")
+
+    def test_overlapping_scanner_is_reported_honestly(self):
+        self.write(".github/workflows/ci.yml", "name: CI\njobs:\n  s:\n    steps:\n      - uses: gitleaks/gitleaks-action@v2\n")
+        self.write(".github/workflows/gitleaks.yml", "# Proof installer-owned workflow.\nname: Gitleaks\n")
+        found = discovery.discover(self.target, environment={"HOME": str(self.target)})
+        self.assertEqual(discovery.existing_integrations(found), {"gitleaks": [".github/workflows/ci.yml"]})
+        rendered = discovery.render(found)
+        self.assertNotIn("will not be duplicated", rendered)
+        self.assertIn("Proof installs its own .github/workflows/gitleaks.yml", rendered)
 
     def test_agent_clients_and_toolkit_state(self):
         home = self.target / "home"

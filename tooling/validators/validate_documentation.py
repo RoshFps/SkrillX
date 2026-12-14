@@ -97,12 +97,31 @@ def matches(path: str, patterns: list[str]) -> bool:
     return any(glob_regex(pattern).fullmatch(path) for pattern in patterns)
 
 
+def repository_files(root: Path) -> list[Path]:
+    """Files Git would track: committed or untracked, never Git-ignored.
+
+    Ignored trees such as node_modules/ or .venv/ hold third-party documents
+    that the repository does not own, so they must not fail its checks.
+    Outside a Git work tree, fall back to every file except .git/.
+    """
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            check=True,
+            capture_output=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return sorted(
+            path
+            for path in root.rglob("*")
+            if path.is_file() and ".git" not in path.relative_to(root).parts
+        )
+    paths = {root / os.fsdecode(entry) for entry in listed.split(b"\0") if entry}
+    return sorted(path for path in paths if path.is_file())
+
+
 def markdown_files(root: Path) -> list[Path]:
-    return sorted(
-        path
-        for path in root.rglob("*.md")
-        if ".git" not in path.relative_to(root).parts
-    )
+    return [path for path in repository_files(root) if path.suffix == ".md"]
 
 
 def link_target(raw: str) -> str:
@@ -149,11 +168,7 @@ def validate_document_targets(
     root: Path,
     policy: dict[str, Any],
 ) -> list[str]:
-    files = [
-        path.relative_to(root).as_posix()
-        for path in root.rglob("*")
-        if path.is_file() and ".git" not in path.relative_to(root).parts
-    ]
+    files = [path.relative_to(root).as_posix() for path in repository_files(root)]
     failures: list[str] = []
     for mapping in policy["mappings"]:
         for pattern in mapping["documents"]:

@@ -127,6 +127,11 @@ use a platform token for Semgrep or the separately licensed Gitleaks Action.
 | `dependabot-verification.yml` | `Dependabot Verification` | Optional `SECURITY_SETTINGS_TOKEN` and enabled platform settings |
 | `artifact-provenance.yml` | `Artifact Provenance` | Release/dispatch attestation only; not PR or scorecard evidence |
 
+`codeql.yml` passes CodeQL a `paths-ignore` list for the Semgrep rule test
+fixtures (`.proof/semgrep-tests/fixtures`, `security/semgrep/tests/fixtures`
+and the demo's copy). Those files disable TLS certificate verification on
+purpose so the TLS rules can prove they fire; every other path is analyzed.
+
 ### Optional reporting workflow
 
 | Installed file | Workflow | Activation |
@@ -219,7 +224,12 @@ written on the checkout step itself, so fork heads never share a job with
 provider credentials. It waits up to 1,800 seconds, writes paired
 timestamped scorecard JSON and Markdown plus timestamped evidence, appends the
 Markdown to the job summary, and uploads `.artifacts/proof` as
-`proof-scorecard-<run-id>`. Both scorecard commands pass
+`proof-scorecard-<run-id>`. Providers switched off through repository
+variables are not waited for: `SNYK_CODE_ENABLED`, `SNYK_OPEN_SOURCE_ENABLED`
+or `FOSSA_ENABLED` set to `false` (any case), an empty `SONAR_HOST_URL`, or an
+empty `AI_REVIEW_COMMAND`. Their rows stay visible as missing evidence with the
+recorded reason. Manual QA and native PR reviews are sampled once rather than
+awaited. Both scorecard commands pass
 `--all-catalog-controls`, so a control the policy explicitly sets to
 `not_activated` is published as **Not activated** on the dashboard rather than
 collapsing to **Not reported**; those `GRAY` rows never count toward totals.

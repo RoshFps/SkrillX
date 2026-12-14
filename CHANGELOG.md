@@ -8,6 +8,20 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+- Upgrade the published PR scorecard. It lists all 33 built-in checks near the
+  top, grouped as selected, available to adopt and relevant later. Each check
+  shows its configured provider, links to that provider's configuration and
+  latest run at the evaluated revision, and uses clearer statuses (selected
+  versus advisory, passed, failed, unverified) with zero counts hidden. Missing
+  or ambiguous evidence gets a fixed explanation of what to check next, never
+  free-form text from the run. The page warns when the published snapshot is
+  older than the latest run and offers a refresh.
+- The scorecard collector no longer waits for providers that are switched off
+  (`SNYK_CODE_ENABLED`, `SNYK_OPEN_SOURCE_ENABLED`, `FOSSA_ENABLED` set to
+  `false`, no `SONAR_HOST_URL` or `AI_REVIEW_COMMAND`), records why they have
+  no result, and reconciles repeated PR-size evidence for the same revision.
+  The scorecard workflow keeps the `workflow_run` trigger.
+
 - Move Proof Scorecard, PR Metadata and PR Change Scope off `pull_request_target`,
   which GitHub now blocks in public repositories by default. A new
   `Proof PR Trigger` workflow (`pull_request`, no permissions, no secrets, no
@@ -22,6 +36,9 @@ or evidence contracts require a major release and migration guidance.
 - Move Dependabot Verification and Secret Scan off `pull_request_target`; no
   Proof workflow uses it any more. Update the provider, Proof and quickstart
   documentation to describe the `workflow_run` path.
+- Bump scanner action pins in the installed workflows, the shipped templates
+  and the demo: `github/codeql-action` v4.39.5, `SonarSource/sonarqube-scan-action`
+  v8.5.1, `actions/dependency-review-action` v5.0.1.
 
 Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
 
@@ -30,6 +47,20 @@ Ported from AI Engineering Guardrails by Ravi Singh and contributors (MIT):
   and restore the original skill if a replacement fails.
 - Add optional defensive quality checks.
 - Isolate coverage Git processes in tests, and page through PR reviews in the demo.
+
+Fixes found by running SkrillX on other repositories:
+
+- The documentation validator skips Git-ignored files, so `node_modules/` and
+  `.venv/` documents no longer fail `skrillx check`.
+- `skrillx discover` no longer claims an existing Gitleaks or Semgrep scan "will not
+  be duplicated"; it explains that Proof needs its own workflow for evidence.
+- Gitleaks falls back to an exact host binary when the Docker image cannot run,
+  and reports the real Docker error instead of "mounted history is missing".
+- A failed check that recommends skills also prints the command to install them.
+- `skrillx skills install` and `skrillx qa bootstrap` default to the agent clients
+  recorded in `toolkit.toml` (Codex only when none are recorded).
+- `skrillx discover` proposes lint, build, and test commands from an existing
+  workflow's `run:` steps when no Python or Node project is detected.
 
 ## [2.2.0] - 2026-10-17
 
