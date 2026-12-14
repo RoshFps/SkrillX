@@ -108,6 +108,14 @@ does not mean every capability passed; read its capability rows and decision.
 
 Supplemental providers never change the decision.
 
+The published scorecard page lists all 33 built-in checks near the top,
+grouped as **Selected**, **Available to adopt** and **Relevant later**. Each
+check names its configured provider and links to that provider's
+configuration and latest run at the evaluated revision. Missing or ambiguous
+evidence shows fixed guidance on what to check next; free-form text from a
+run is never published. When the published snapshot is older than the latest
+scorecard run, the page says so and offers a refresh link.
+
 ## Promote
 
 1. Confirm the producer runs on representative changes.
