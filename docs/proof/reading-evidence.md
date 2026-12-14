@@ -65,10 +65,10 @@ visible without blocking the toolkit decision. Enforced checks must pass;
 failed, blocked, or unverifiable evidence prevents that decision from allowing
 progress. GitHub's required merge checks are configured separately.
 
-The toolkit repository currently selects its Core/GitHub development checks as
-advisory. The [provider adoption guide](../providers/availability.md#selection-and-stage)
-explains how to inspect the exact policy and execution evidence. Counts and run
-results belong to the revision shown on the live page, not to this README.
+This repository currently selects its Core/GitHub development checks as
+advisory. The [provider guide](../providers/README.md) explains how to inspect
+the exact policy and execution evidence. Counts and run results belong to the
+revision shown on the live page, not to this guide.
 
 Installed [agent skills](../../skills/README.md) are available playbooks. An agent
 uses a relevant skill for a task; installing it does not execute it, schedule it,
@@ -94,13 +94,6 @@ not current `main`, the latest PR head, or the deployed application. If the
 freshness check cannot be validated, it reports unknown. A workflow-success
 badge and an evidence scorecard answer different questions. See
 [freshness and badge setup](../quickstart.md#publish-the-optional-scorecard-badge).
-
-## Independent provenance and Trivy
-
-Attest published release files or run Trivy dependency, IaC, and image scans
-without setting up deployment, ZAP, or soak testing. Start with the
-[independent setup guide](../providers/independent-security.md). Checks remain
-optional; advanced lifecycle verification stays manual.
 
 ## Optional quality checks
 
@@ -140,24 +133,16 @@ CodeQL, dependency review, secret protection, and Dependabot verification.
 Choose providers and configure their real prerequisites; workflow files alone
 do not prove activation or successful execution.
 
-[GitHub CodeQL](../providers/codeql.md) supports advanced setup and an explicit
-`github-codeql-default-setup` selection for GitHub-managed setup. The latter
-verifies configuration, managed workflow identity, exact revision, and analyses
-for all configured languages. Missing permissions or unverifiable analyses
-remain unverified. CodeQL languages are separate from the five polyglot examples.
-
-[Optional lifecycle providers](../providers/lifecycle.md) produce IaC,
-container, SBOM, artifact provenance/vulnerability, deployment-policy, DAST,
-runtime, and short soak evidence for immutable artifacts and verification
-environments. They require explicit selection, configuration, and trusted
-collection. Verification fixtures do not attest production deployment or stability.
+GitHub CodeQL runs through the advanced-setup workflow; see
+[provider and control setup](control-setup.md). Missing permissions or
+unverifiable analyses remain unverified.
 
 For optional Snyk jobs you leave disabled, set the corresponding
 `SNYK_CODE_ENABLED=false` or `SNYK_OPEN_SOURCE_ENABLED=false` variable explicitly.
 Collection skips waiting for their absent checks while retaining selected
 missing evidence as **no result**. Running jobs still wait. See
 [Snyk setup](../providers/snyk.md) and the
-[provider inventory](../providers/availability.md) for requirements and limits.
+[provider guide](../providers/README.md) for requirements and limits.
 
 Each repository decides whether to adopt or enforce a check. If you choose to
 require one, first verify its producer, stable check name, failure behavior,

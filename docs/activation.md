@@ -52,7 +52,7 @@ merge checks separately so a disabled producer cannot leave merges waiting.
 
 - Stage / evidence subject: `change-and-release` / `git-commit`.
 - Provider selection: `repository-validator`.
-- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/repository-validation.yml`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/repository-validation.yml`, `.proof/validators/validate_repository.py`, `.proof/evaluate.py`.
 - Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
 - Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
 - Verification: require authoritative evidence for the exact `git-commit`; see the common verification, enforcement, and disabling steps above.
@@ -64,7 +64,7 @@ merge checks separately so a disabled producer cannot leave merges waiting.
 
 - Stage / evidence subject: `change-and-release` / `git-commit`.
 - Provider selection: `repository-validator`.
-- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.proof/documentation.yaml`, `.github/workflows/repository-validation.yml`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.proof/documentation.yaml`, `.github/workflows/repository-validation.yml`, `.proof/validators/validate_documentation.py`.
 - Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
 - Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
 - Verification: require authoritative evidence for the exact `git-commit`; see the common verification, enforcement, and disabling steps above.
@@ -76,7 +76,7 @@ merge checks separately so a disabled producer cannot leave merges waiting.
 
 - Stage / evidence subject: `change-and-release` / `git-commit`.
 - Provider selection: `repository-validator`.
-- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.proof/ground-truth-ai.yaml`, `.github/workflows/repository-validation.yml`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.proof/ground-truth-ai.yaml`, `.github/workflows/repository-validation.yml`, `.proof/validate_ground_truth.py`.
 - Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
 - Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
 - Verification: require authoritative evidence for the exact `git-commit`; see the common verification, enforcement, and disabling steps above.
@@ -100,7 +100,7 @@ merge checks separately so a disabled producer cannot leave merges waiting.
 
 - Stage / evidence subject: `change` / `pull-request`.
 - Provider selection: `repository-pr-metadata`.
-- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.proof/pr-metadata.yaml`, `.github/workflows/pr-metadata.yml`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.proof/pr-metadata.yaml`, `.github/workflows/pr-metadata.yml`, `.proof/validators/validate_pr_metadata.py`.
 - Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
 - Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
 - Verification: require authoritative evidence for the exact `pull-request`; see the common verification, enforcement, and disabling steps above.
@@ -184,7 +184,7 @@ merge checks separately so a disabled producer cannot leave merges waiting.
 
 - Stage / evidence subject: `change-and-release` / `git-commit`.
 - Provider selection: `semgrep-ce`; alternatives: `semgrep-app`.
-- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/semgrep-ce.yml`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/semgrep-ce.yml`, `.proof/semgrep-rules.yml`, `.proof/semgrep-tests/fixtures/safe/requests.py`, `.proof/semgrep-tests/fixtures/safe/tls.js`, `.proof/semgrep-tests/fixtures/unsafe/requests.py`, `.proof/semgrep-tests/fixtures/unsafe/tls.js`.
 - Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
 - Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
 - Verification: require authoritative evidence for the exact `git-commit`; see the common verification, enforcement, and disabling steps above.
@@ -212,7 +212,7 @@ merge checks separately so a disabled producer cannot leave merges waiting.
 - Configuration / enablement: `PROOF_CODEQL_LANGUAGES`; no provider secret declared.
 - Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
 - Verification: require authoritative evidence for the exact `git-commit`; see the common verification, enforcement, and disabling steps above.
-- Practical guide: [setup and limits](providers/codeql.md).
+- Practical guide: [setup and limits](proof/control-setup.md).
 
 ### dependency-change-review
 
@@ -260,7 +260,12 @@ merge checks separately so a disabled producer cannot leave merges waiting.
 - Configuration / enablement: `PROOF_ARTIFACT_PROVENANCE_ENABLED`; no provider secret declared.
 - Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
 - Verification: require authoritative evidence for the exact `artifact`; see the common verification, enforcement, and disabling steps above.
-- Practical guide: [setup and limits](providers/independent-security.md).
+- Practical guide: [setup and limits](proof/control-setup.md).
+
+Alternatively, explicitly adopt `artifact-provenance.yml` for independent
+published-asset verification or native build provenance. The installed
+standalone workflow does not require lifecycle adoption; see the
+[setup guide](proof/control-setup.md).
 
 ### static-quality
 
