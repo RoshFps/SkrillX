@@ -8,6 +8,16 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+- Add SDLC checkpoints: `skrillx checkpoint plan` lists which adopted checks
+  apply at pre-commit, pre-push, pre-merge and other checkpoints without running
+  anything; `checkpoint run --checkpoint pre-commit` scans an isolated copy of the
+  exact staged index with pinned Semgrep and Gitleaks, preserving partial
+  staging; `checkpoint verify` checks a handoff receipt against its subject and
+  declared dependencies. Installs gain `.proof/checkpoints.py`,
+  `.proof/assurance.py` and `.proof/staged_checkpoint.py`. Requires Git 2.44 or
+  newer. See [checkpoint commands](docs/checkpoints.md) and the
+  [SDLC checkpoint guide](docs/sdlc-checkpoints.md).
+
 - Fresh `skrillx init` defaults to a lean starter installation
   (`--install-set starter`): Proof, the starter skills, the Core workflows and
   their `workflow_run` helpers. QA orchestration needs explicit adoption, and
