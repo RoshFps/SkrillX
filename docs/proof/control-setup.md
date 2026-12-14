@@ -141,7 +141,7 @@ or reopened. Its `pull-request` subject hashes repository, PR number, head SHA,
 update time, title, and body. A title/body edit invalidates older metadata
 evidence without invalidating commit-bound build or test evidence. Local scans
 do not fabricate pull-request context, so they do not evaluate this control.
-Because `pull_request_target` jobs belong to the trusted base workflow suite,
+Because `workflow_run` jobs belong to the trusted default-branch workflow suite,
 the workflow also publishes a run-bound `PR Metadata` check explicitly against
 the candidate head SHA. Require that custom context—not the base-SHA job—when
 promoting the control. New events cancel older in-progress runs for the same
@@ -236,7 +236,7 @@ python3 /path/to/SkrillX/tooling/install.py --target /path/to/repo --profile git
 `SECURITY_SETTINGS_TOKEN` is optional. Without it, both setting probes publish
 exact-head skipped checks and the scorecard reports `NO RESULT`. When used, give
 it only repository Administration read and Secret scanning alerts read access.
-The trusted `pull_request_target` workflows do not check out PR code or expose
+The trusted `workflow_run` workflows do not check out PR code or expose
 the protected token to PR-controlled commands.
 
 A configured token proves only that the probe can attempt the API calls. A

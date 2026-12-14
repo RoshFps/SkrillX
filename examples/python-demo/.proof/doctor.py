@@ -217,7 +217,7 @@ def provider_environment_rows(api, collection, names: set[str], repository_secre
 
 ADAPTER_BACKED_PROVIDERS = ("snyk-code", "snyk-open-source", "fossa")
 PROVIDER_ENVIRONMENT = "proof-providers"
-# Providers whose credentialed workflows run on pull_request_target with secrets from PROVIDER_ENVIRONMENT.
+# Providers whose credentialed workflows run from workflow_run with secrets from PROVIDER_ENVIRONMENT.
 ENVIRONMENT_PROVIDERS = (*ADAPTER_BACKED_PROVIDERS, "ai-engineering-adapter", "ai-qa-adapter", "ai-security-adapter",
                          "ai-repository-standards-adapter")
 

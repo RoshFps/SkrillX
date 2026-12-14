@@ -260,7 +260,7 @@ PROOF_ARTIFACT_PATH
 apply to release/workflow-dispatch provenance, not PR commit evidence.
 
 The optional `SECURITY_SETTINGS_TOKEN` is used only by trusted, no-checkout
-`pull_request_target` setting probes for GitHub Secret Protection and
+`workflow_run` setting probes for GitHub Secret Protection and
 Dependabot. It needs repository Administration read and Secret scanning alerts
 read access. Missing or insufficient access publishes `NO RESULT`.
 Dependabot's version `2022-11-28` API response must be valid JSON with boolean
@@ -356,7 +356,7 @@ GitHub's native **Scorecard Workflow** badge reports whether the workflow ran
 successfully. The optional **Latest PR Scorecard** badge reports the newest
 accepted PR readiness and passed/active count. A successful workflow may still
 publish `ORANGE / ALLOW`; the latest PR result does not attest current `main`.
-The native URL's `event=pull_request_target` filter selects PR executions and
+The native URL's `event=workflow_run` filter selects PR executions and
 avoids the default-branch fallback showing `no status`.
 
 For a clean installation:

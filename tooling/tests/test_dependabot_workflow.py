@@ -67,7 +67,7 @@ class DependabotWorkflowTests(unittest.TestCase):
                 "GITHUB_REPOSITORY": "owner/repo",
                 "GITHUB_SERVER_URL": "https://github.example",
                 "GITHUB_RUN_ID": "12345",
-                "EVENT_NAME": "pull_request_target",
+                "EVENT_NAME": "workflow_run",
                 "BASE_SHA": "base456",
                 "BASE_REF": "refs/heads/main",
                 "HEAD_SHA": "abc123",

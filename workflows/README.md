@@ -147,7 +147,7 @@ check; it does not create or secure a Pages site. See the
 [private repository guidance](../docs/quickstart.md#reporting-for-private-repositories)
 for setup and migration steps.
 
-The settings probes use trusted, no-checkout `pull_request_target` workflows.
+The settings probes use trusted, no-checkout `workflow_run` workflows.
 Give `SECURITY_SETTINGS_TOKEN` only repository Administration read and Secret
 scanning alerts read access. Missing or insufficient access publishes skipped
 exact-head checks; it never passes the capability.
@@ -162,13 +162,14 @@ artifact-provenance path.
 
 PR scope and scorecard metadata jobs use the workflow-file commit
 (`github.workflow_sha`) for their trusted runtime and policy on
-`pull_request_target` and manual runs. This keeps newly installed helpers
-available even when a PR event still reports an older base commit. Both jobs
-accept PR `edited` events so metadata can be refreshed after a runtime update.
+`workflow_run` and manual runs. This keeps newly installed helpers
+available even when a PR still reports an older base commit. `Proof PR
+Trigger` accepts PR `edited` events so metadata can be refreshed after a
+runtime update.
 The scorecard's `pull_request_review` trigger retains the event base commit:
 review workflows run on a PR merge ref, which is not a trusted runtime source.
 See GitHub's [workflow context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)
-and [event semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target).
+and [event semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
 
 Each job records the actual checked-out runtime/policy SHA in its summary.
 Event base/head SHAs remain comparison inputs; source-binding `base_sha` and
@@ -200,7 +201,9 @@ provider workflows in parallel
 GitHub blocks `pull_request_target` in public repositories by default, so the
 Proof workflows no longer use it. `proof-pr-trigger.yml` is a `pull_request`
 workflow with no permissions, secrets or checkout. `proof-scorecard.yml`,
-`pr-metadata.yml` and `change-scope.yml` start from `workflow_run` when it
+`pr-metadata.yml`, `change-scope.yml`, `snyk.yml`, `fossa.yml`,
+`ai-pr-review.yml`, `dependabot-verification.yml` and
+`github-secret-protection.yml` start from `workflow_run` when it
 completes, which always runs their default-branch files, and resolve the pull
 request through `proof-resolve-pull-request.yml` from fields GitHub sets on the
 triggering run, never from anything that run produced.
@@ -239,7 +242,7 @@ The collector requires the exact check name/head/app, workflow run name/path,
 pull-request event, and exact PR-head association. Native Actions checks retain
 workflow-suite binding. Custom setting checks instead require their configured
 external-ID prefix and details run ID; their PR-head check suite is not equated
-with the `pull_request_target` workflow's base-SHA suite. Missing, skipped,
+with the `workflow_run` workflow's default-branch suite. Missing, skipped,
 stale, ambiguous, or unverifiable checks become `NO RESULT`. Same-name checks
 from a different GitHub App are ignored; multiple matches from the declared app
 remain ambiguous and do not satisfy the control.
@@ -269,8 +272,8 @@ Shipped vendor templates (copy into `.github/workflows/`; see
 | Template | Workflow / check names | Command ownership |
 | --- | --- | --- |
 | `sonar.yml` | `SonarQube` / `SonarQube Quality Gate` | Scanner action, then the quality-gate wait action; `SONAR_TOKEN` |
-| `snyk.yml` | `Snyk` / `Snyk Code`, `Snyk Open Source` | `pull_request_target`: `.proof/adapter.py --data-only` from the default branch runs `snyk code test`, and `snyk test` per static lockfile, against the head checkout read as data; consumers set `SNYK_CODE_ARGS` / `SNYK_OPEN_SOURCE_ARGS`; `SNYK_TOKEN` from the `proof-providers` environment |
-| `fossa.yml` | `FOSSA` / `FOSSA` | `pull_request_target`: `.proof/adapter.py --data-only` from the default branch runs `fossa analyze --static-only-analysis` then `fossa test` against the head checkout read as data, for the exact revision; consumers set `FOSSA_ARGS` and optionally `FOSSA_ENDPOINT`; `FOSSA_API_KEY` from the `proof-providers` environment; CLI pinned by version and SHA-256 |
+| `snyk.yml` | `Snyk` / `Snyk Code`, `Snyk Open Source` | `workflow_run` after `Proof PR Trigger`: `.proof/adapter.py --data-only` from the default branch runs `snyk code test`, and `snyk test` per static lockfile, against the head checkout read as data; consumers set `SNYK_CODE_ARGS` / `SNYK_OPEN_SOURCE_ARGS`; `SNYK_TOKEN` from the `proof-providers` environment |
+| `fossa.yml` | `FOSSA` / `FOSSA` | `workflow_run` after `Proof PR Trigger`: `.proof/adapter.py --data-only` from the default branch runs `fossa analyze --static-only-analysis` then `fossa test` against the head checkout read as data, for the exact revision; consumers set `FOSSA_ARGS` and optionally `FOSSA_ENDPOINT`; `FOSSA_API_KEY` from the `proof-providers` environment; CLI pinned by version and SHA-256 |
 
 The Snyk, FOSSA, and AI PR Review templates never run pull-request code in a
 job that holds a provider credential; see
@@ -300,7 +303,7 @@ Other templates that are shipped but not installed by any profile:
 
 | Template | Workflow / check names | Activation |
 | --- | --- | --- |
-| `ai-pr-review.yml` | `AI PR Review` / `AI Engineering Review`, `AI QA Review`, `AI Security Review`, `AI Repo Standards Review` | The `ai-engineering-adapter`, `ai-qa-adapter`, `ai-security-adapter`, and `ai-repository-standards-adapter` providers; `pull_request_target`: a repository-owned `AI_REVIEW_COMMAND`, run from the default branch against the head revision read as data, with only `ANTHROPIC_API_KEY` from the `proof-providers` environment, writes each role's result (reference adapter: `tooling/ai_review_claude.py`); jobs are skipped until `AI_REVIEW_COMMAND` is set; each job posts its role's check and puts self-reported finding counts in its run-bound evidence artifact; the consolidation job summarizes and never fails; advisory-only and never promotable |
+| `ai-pr-review.yml` | `AI PR Review` / `AI Engineering Review`, `AI QA Review`, `AI Security Review`, `AI Repo Standards Review` | The `ai-engineering-adapter`, `ai-qa-adapter`, `ai-security-adapter`, and `ai-repository-standards-adapter` providers; `workflow_run` after `Proof PR Trigger`: a repository-owned `AI_REVIEW_COMMAND`, run from the default branch against the head revision read as data, with only `ANTHROPIC_API_KEY` from the `proof-providers` environment, writes each role's result (reference adapter: `tooling/ai_review_claude.py`); jobs are skipped until `AI_REVIEW_COMMAND` is set; each job posts its role's check and puts self-reported finding counts in its run-bound evidence artifact; the consolidation job summarizes and never fails; advisory-only and never promotable |
 | `security-scanning.yml` | `Security Scanning` / `CodeQL`, `Dependency Review`, `Semgrep`, `Secret Scan` | Requires `CODEQL_LANGUAGES` (or reusable input `codeql-languages`); organization-style bundle that runs consumer-supplied `SEMGREP_COMMAND` / `SECRET_SCAN_COMMAND` strings against pull-request code on `pull_request` and therefore declares and reads no secrets; FOSSA and Snyk Open Source are not part of it, so use the `fossa.yml` and `snyk.yml` adapter templates above |
 | `soak.yml` | `Soak Check` / `Soak Check` | The `repository-soak` provider for the `runtime-soak` capability; runs `SOAK_COMMAND` on a schedule or dispatch; awaiting an environment-evidence producer and collection path; scheduled checks alone do not activate the control |
 

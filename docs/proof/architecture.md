@@ -72,7 +72,7 @@ Snyk, and FOSSA ship workflow templates; Snyk and FOSSA run through the installe
 `.proof/adapter.py`, which owns the command shape and the mapping from exit
 codes to evidence with a reason code (see [providers](../providers/README.md)).
 Those two workflows and the AI PR Review template hold a provider credential,
-so they run on `pull_request_target` from the default branch, read the
+so they run from `workflow_run` on the default branch, read the
 pull-request head as data only, and publish run-bound custom checks
 ([credential isolation](../providers/README.md#credential-isolation)).
 Semgrep AppSec Platform and Codex Code Review rely on their platform
@@ -123,7 +123,7 @@ Mutable PR metadata uses a separate `pull-request` subject whose revision is a
 digest of repository, PR number, head SHA, update time, title, and body. This
 prevents a title or body edit from reusing evidence produced for earlier PR
 state while preserving commit-bound build and test evidence. Its trusted
-`pull_request_target` workflow publishes a run-bound custom check whose
+`workflow_run` workflow publishes a run-bound custom check whose
 `head_sha` is the candidate commit; the base-SHA workflow job is not the
 promotable merge context. A per-pull-request concurrency group cancels
 superseded runs so an older event cannot publish after a newer title, body, or
@@ -149,7 +149,7 @@ contracts can extend that trust boundary with
 fixtures that define the check result. The collector compares every declared
 path at the exact PR head and trusted base revision; a missing, changed, or
 unverifiable path becomes `not_run`. Custom checks published by a trusted
-`pull_request_target` probe do
+`workflow_run` probe do
 not claim the probe's base-SHA workflow suite is the custom PR-head check suite.
 A configured GitHub review provider is instead bound by exact review author and
 `commit_id`. A missing, skipped, stale, ambiguous, or unproven check or review becomes `not_run`, never

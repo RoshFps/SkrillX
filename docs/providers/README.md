@@ -51,10 +51,14 @@ filter something other than the revision.
 The Snyk, FOSSA, and AI PR Review workflows hold a provider credential. None
 of them shares a job or a runner with pull-request code:
 
-1. **The workflow comes from the default branch.** The templates run on
-   `pull_request_target`, and GitHub always takes a `pull_request_target`
-   workflow file and checkout commit from the default branch
-   ([GitHub changelog, 2025-11-07](https://github.blog/changelog/2025-11-07-actions-pull_request_target-and-environment-branch-protections-changes/)).
+1. **The workflow comes from the default branch.** The templates start from
+   `workflow_run` after the no-permission `Proof PR Trigger` workflow, and
+   GitHub always takes a `workflow_run` workflow file and commit from the
+   default branch. They no longer use `pull_request_target`, which GitHub
+   blocks in public repositories by default
+   ([GitHub changelog, 2026-11-02](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2)).
+   The pull request is resolved from the API by
+   `proof-resolve-pull-request.yml`, never from the triggering run's outputs.
    Each job checks out `.proof/` from that same commit (`trusted/`). A pull
    request that edits the workflow or the runtime changes nothing until it is
    merged.
@@ -65,7 +69,7 @@ of them shares a job or a runner with pull-request code:
    same name. A repository secret is readable by any workflow pushed to any
    branch, so a workflow split alone would not protect it. GitHub checks
    environment rules for `pull_request` runs against `refs/pull/<n>/merge`,
-   and for `pull_request_target` runs against the default branch. The jobs
+   and for `workflow_run` runs against the default branch. The jobs
    use `deployment: false`, so they create no deployment records.
 3. **The pull-request head is data.** Each job checks the head out into
    `candidate/` without credentials and never executes it. There is no setup
@@ -86,7 +90,8 @@ head, with the external id `proof:<provider>:<run id>:<head sha>`, and uploads
 the same result as the run-bound artifact `proof-<provider>-<run id>`
 (`.proof/provider_check.py`, source `tooling/provider_check.py`). The Proof
 collector trusts that check only when
-its run is a `pull_request_target` run of the declared workflow, and it reads
+its run is a default-branch `workflow_run` (or legacy `pull_request_target`)
+run of the declared workflow, and it reads
 the status from the artifact: the artifact must name the same run,
 repository, provider, base SHA, base ref, and head SHA. The job's own check
 has a different name (for example `Snyk Code scan`), so it can never stand in
@@ -155,7 +160,7 @@ reason code is visible in the job summary and the uploaded fragment, and in
 local scans that merge fragments, but the check-run surface collapses
 non-passing outcomes to `failed`. Run-bound artifact evidence (used by
 `PR Change Scope` and `PR Metadata`) would lift that limitation but requires a
-`pull_request_target` workflow that never checks out untrusted code with the
+`workflow_run` workflow that never checks out untrusted code with the
 provider credential, which these scanners cannot satisfy; that is why it is
 not used here.
 
@@ -196,8 +201,8 @@ the standalone adapter workflows.
    `workflows/fossa.yml` and/or `workflows/snyk.yml` into the consuming
    repository's `.github/workflows/` directory. Merge the runtime and templates
    into the default branch before expecting provider results. These templates
-   use `pull_request_target`; the workflow must already exist on the default
-   branch. Keep provider controls advisory while verifying the new producer.
+   start from `workflow_run`; they and `proof-pr-trigger.yml` must already
+   exist on the default branch. Keep provider controls advisory while verifying the new producer.
 2. Create the `proof-providers` GitHub environment restricted to the default branch
    and store `FOSSA_API_KEY` and/or `SNYK_TOKEN` as environment secrets. Remove
    duplicate repository secrets and exclude this repository from any
