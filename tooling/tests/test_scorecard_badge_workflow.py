@@ -84,7 +84,7 @@ class ScorecardBadgeWorkflowTests(unittest.TestCase):
             with self.subTest(path=path):
                 text = path.read_text(encoding="utf-8")
                 self.assertIn("name: Write trusted source binding", text)
-                self.assertIn("GITHUB_EVENT_PATH", text)
+                self.assertIn('os.environ["PR_NUMBER"]', text)
                 self.assertIn('"run_attempt"', text)
                 self.assertIn('"pull_request_number"', text)
                 self.assertIn('"base_repository"', text)

@@ -80,7 +80,8 @@ class RepositoryValidationWorkflowTests(unittest.TestCase):
                 self.assertNotIn("inspect_change_scope.py", workflow)
 
         scope = (ROOT / "workflows/change-scope.yml").read_text(encoding="utf-8")
-        self.assertIn("pull_request_target:", scope)
+        self.assertNotIn("pull_request_target:", scope)
+        self.assertIn("workflows: [Proof PR Trigger]", scope)
         self.assertIn("name: PR Size / Files & LOC", scope)
         self.assertIn("name: Files & LOC report", scope)
         self.assertIn('name:"PR Change Scope"', scope)

@@ -24,7 +24,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 WORKFLOW_NAME = "Proof Scorecard"
 WORKFLOW_FILE = ".github/workflows/proof-scorecard.yml"
-VALID_EVENTS = {"pull_request_target", "pull_request_review"}
+VALID_EVENTS = {"workflow_run", "pull_request_target", "pull_request_review"}
 VALID_CONCLUSIONS = {"success", "failure"}
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
 REPOSITORY_PATTERN = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")

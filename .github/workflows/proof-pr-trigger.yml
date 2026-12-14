@@ -1,0 +1,26 @@
+# Proof installer-owned workflow.
+#
+# GitHub blocks pull_request_target in public repositories by default. This
+# workflow replaces it as the pull-request entry point. It runs the pull
+# request's own copy of this file, so it is given no permissions, reads no
+# secrets, checks out nothing and runs no candidate code. It only marks that a
+# pull request changed. The Proof workflows that do the work listen for its
+# completion through workflow_run, which always runs the default-branch copy of
+# their files, and look the pull request up again from the GitHub API rather
+# than trusting anything this run produced.
+name: Proof PR Trigger
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  trigger:
+    name: Proof PR Trigger
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record the pull request event
+        run: echo "Pull request event recorded; Proof workflows run from the default branch."

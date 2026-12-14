@@ -401,7 +401,7 @@ Instead, render the four generated files into the existing site's artifact.
 Add the badges after the first successful publication:
 
 ```markdown
-[![Scorecard Workflow](https://github.com/OWNER/REPOSITORY/actions/workflows/proof-scorecard.yml/badge.svg?event=pull_request_target)](https://github.com/OWNER/REPOSITORY/actions/workflows/proof-scorecard.yml)
+[![Scorecard Workflow](https://github.com/OWNER/REPOSITORY/actions/workflows/proof-scorecard.yml/badge.svg?event=workflow_run)](https://github.com/OWNER/REPOSITORY/actions/workflows/proof-scorecard.yml)
 [![Latest PR Scorecard](https://OWNER.github.io/REPOSITORY/proof-badge.svg)](https://OWNER.github.io/REPOSITORY/)
 ```
 

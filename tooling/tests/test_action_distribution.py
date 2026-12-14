@@ -157,15 +157,33 @@ class ActionDistributionTests(unittest.TestCase):
                     self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", text)
                     self.assertIn("persist-credentials: false", text)
                 if filename == "change-scope.yml":
-                    self.assertIn("pull_request_target:", text)
+                    self.assertNotIn("pull_request_target:", text)
+                    self.assertIn("workflows: [Proof PR Trigger]", text)
                     self.assertIn("ref: ${{ github.workflow_sha }}", text)
                     self.assertIn("trusted/.proof/fetch_pr_metadata.py", text)
                     self.assertNotIn("path: candidate", text)
                     self.assertNotIn("allow-unsafe-pr-checkout", text)
                     self.assertNotIn("python3 candidate/", text)
                 if filename == "pr-metadata.yml":
-                    self.assertIn("pull_request_target:", text)
-                    self.assertIn("ref: ${{ github.event.pull_request.base.sha || github.sha }}", text)
+                    self.assertNotIn("pull_request_target:", text)
+                    self.assertIn("workflows: [Proof PR Trigger]", text)
+                    self.assertIn("ref: ${{ github.workflow_sha }}", text)
+                if filename == "proof-pr-trigger.yml":
+                    # The trigger runs the pull request's own copy: no
+                    # permissions, no secrets, no checkout.
+                    self.assertIn("pull_request:", text)
+                    self.assertIn("permissions: {}", text)
+                    self.assertNotIn("secrets.", text)
+                    self.assertNotIn("actions/checkout@", text)
+                if filename == "proof-resolve-pull-request.yml":
+                    self.assertIn("workflow_call:", text)
+                    self.assertIn("pull-requests: read", text)
+                    self.assertNotIn("secrets.", text)
+                    self.assertNotIn("actions/checkout@", text)
+                    self.assertNotIn("download-artifact", text)
+                    self.assertIn('"${RUN_WORKFLOW}" != "Proof PR Trigger"', text)
+                    self.assertIn('"${RUN_EVENT}" != "pull_request"', text)
+                    self.assertIn(".head.sha == $sha", text)
                     self.assertNotIn("python3 .proof-candidate/", text)
 
     def test_core_producers_use_exact_images_and_safe_modes(self) -> None:
@@ -263,12 +281,15 @@ class ActionDistributionTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 text = path.read_text()
-                self.assertIn("pull_request_target:", text)
+                self.assertIn("workflow_run:", text)
+                self.assertIn("workflows: [Proof PR Trigger]", text)
+                self.assertNotIn("pull_request_target:", text)
+                self.assertIn("uses: ./.github/workflows/proof-resolve-pull-request.yml", text)
                 self.assertIn("actions: read", text)
                 self.assertIn("path: .proof-trusted", text)
                 self.assertIn("ref: ${{ github.event_name == 'pull_request_review' && github.event.pull_request.base.sha || github.workflow_sha }}", text)
                 self.assertIn("--policy-output .proof-candidate/.proof/policy.yaml", text)
-                self.assertIn("HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}", text)
+                self.assertIn("HEAD_SHA: ${{ needs.resolve.outputs.head_sha || github.event.pull_request.head.sha || github.sha }}", text)
                 self.assertIn(".proof-trusted/.proof/fetch_pr_metadata.py", text)
                 self.assertNotIn("sparse-checkout:", text)
                 self.assertNotIn("allow-unsafe-pr-checkout", text)
@@ -305,7 +326,7 @@ class ActionDistributionTests(unittest.TestCase):
         self.assertIn("types: [submitted, dismissed]", text)
         self.assertIn("concurrency:", text)
         self.assertIn(
-            "group: proof-scorecard-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}",
+            "group: proof-scorecard-${{ github.repository }}-${{ github.event.pull_request.number || (github.event.workflow_run && format('{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || github.ref }}",
             text,
         )
         self.assertIn("cancel-in-progress: true", text)
@@ -317,19 +338,23 @@ class ActionDistributionTests(unittest.TestCase):
     def test_pr_metadata_publishes_an_exact_head_policy_aware_check(self) -> None:
         text = (ROOT / "workflows/pr-metadata.yml").read_text()
 
-        self.assertIn("pull_request_target:", text)
+        self.assertIn("workflow_run:", text)
+        self.assertIn("workflows: [Proof PR Trigger]", text)
+        self.assertNotIn("pull_request_target:", text)
+        self.assertIn("uses: ./.github/workflows/proof-resolve-pull-request.yml", text)
         self.assertIn("concurrency:", text)
         self.assertIn(
-            "group: pr-metadata-${{ github.repository }}-${{ github.event.pull_request.number }}",
+            "group: pr-metadata-${{ github.repository }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}",
             text,
         )
         self.assertIn("cancel-in-progress: true", text)
         self.assertNotIn("actions: write", text)
         self.assertIn("checks: write", text)
         self.assertIn(
-            "HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}",
+            "HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}",
             text,
         )
+        self.assertIn("if: ${{ needs.resolve.outputs.current == 'true' }}", text)
         self.assertIn("proof-pr-metadata-${{ github.run_id }}", text)
         self.assertIn(
             'external_id="proof:pr-metadata:${GITHUB_RUN_ID}:${HEAD_SHA}"',

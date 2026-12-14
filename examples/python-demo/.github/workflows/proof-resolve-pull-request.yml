@@ -1,0 +1,112 @@
+# Proof installer-owned workflow.
+#
+# Reusable job for Proof workflows that start from workflow_run after
+# "Proof PR Trigger". It resolves the pull request from the GitHub API using
+# only the run fields GitHub sets (head SHA, head repository and branch), never
+# an artifact or output of the triggering run, which the pull request controls.
+# It reports current=true only when the pull request is open, targets this
+# repository, and its head is still the exact commit that triggered the run.
+name: Proof Resolve Pull Request
+
+on:
+  workflow_call:
+    outputs:
+      current:
+        description: "true when the pull request still points at the triggering head commit"
+        value: ${{ jobs.resolve.outputs.current }}
+      number:
+        value: ${{ jobs.resolve.outputs.number }}
+      base_sha:
+        value: ${{ jobs.resolve.outputs.base_sha }}
+      base_ref:
+        value: ${{ jobs.resolve.outputs.base_ref }}
+      head_sha:
+        value: ${{ jobs.resolve.outputs.head_sha }}
+      same_repository:
+        description: "true when the head branch lives in this repository rather than a fork"
+        value: ${{ jobs.resolve.outputs.same_repository }}
+
+permissions: {}
+
+jobs:
+  resolve:
+    name: Resolve pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      current: ${{ steps.resolve.outputs.current }}
+      number: ${{ steps.resolve.outputs.number }}
+      base_sha: ${{ steps.resolve.outputs.base_sha }}
+      base_ref: ${{ steps.resolve.outputs.base_ref }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      same_repository: ${{ steps.resolve.outputs.same_repository }}
+    steps:
+      - name: Resolve the triggering pull request from the API
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          LISTED_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" != "workflow_run" || "${RUN_WORKFLOW}" != "Proof PR Trigger" \
+              || "${RUN_EVENT}" != "pull_request" || "${RUN_CONCLUSION}" != "success" ]]; then
+            echo "::notice::Not a successful Proof PR Trigger pull_request run; nothing to evaluate."
+            echo "current=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [[ ! "${RUN_HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The triggering run has an invalid head SHA." >&2
+            exit 1
+          fi
+          if [[ ! "${RUN_HEAD_REPOSITORY}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::The triggering run has an invalid head repository." >&2
+            exit 1
+          fi
+          number=""
+          if [[ "${LISTED_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+            number="${LISTED_NUMBER}"
+          else
+            # Fork pull requests are not listed on the run; find the open pull
+            # request whose head is this exact commit in that repository.
+            number="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/pulls" \
+                -f state=open -f head="${RUN_HEAD_REPOSITORY%%/*}:${RUN_HEAD_BRANCH}" -f per_page=100 \
+              | jq -r --arg sha "${RUN_HEAD_SHA}" --arg repo "${RUN_HEAD_REPOSITORY}" \
+                  '[.[] | select(.head.sha == $sha and .head.repo.full_name == $repo)][0].number // empty')"
+          fi
+          if [[ ! "${number}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::notice::No open pull request has head ${RUN_HEAD_SHA}; it may have been closed or updated."
+            echo "current=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" > "${RUNNER_TEMP}/pull-request.json"
+          if ! jq -e --arg sha "${RUN_HEAD_SHA}" --arg repo "${GITHUB_REPOSITORY}" \
+              '.state == "open" and .head.sha == $sha and .base.repo.full_name == $repo' \
+              "${RUNNER_TEMP}/pull-request.json" > /dev/null; then
+            echo "::notice::Pull request #${number} no longer points at ${RUN_HEAD_SHA}; a newer run evaluates it."
+            echo "current=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          base_sha="$(jq -r '.base.sha' "${RUNNER_TEMP}/pull-request.json")"
+          base_branch="$(jq -r '.base.ref' "${RUNNER_TEMP}/pull-request.json")"
+          same_repository="$(jq -r --arg repo "${GITHUB_REPOSITORY}" '(.head.repo.full_name // "") == $repo' "${RUNNER_TEMP}/pull-request.json")"
+          if [[ ! "${base_sha}" =~ ^[0-9a-f]{40}$ || ! "${base_branch}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Pull request #${number} has an invalid base." >&2
+            exit 1
+          fi
+          {
+            echo "number=${number}"
+            echo "base_sha=${base_sha}"
+            echo "base_ref=refs/heads/${base_branch}"
+            echo "head_sha=${RUN_HEAD_SHA}"
+            echo "same_repository=${same_repository}"
+            echo "current=true"
+          } >> "${GITHUB_OUTPUT}"
+          printf 'Resolved pull request #%s at `%s` (base `%s`).\n' "${number}" "${RUN_HEAD_SHA}" "${base_sha}" >> "${GITHUB_STEP_SUMMARY}"

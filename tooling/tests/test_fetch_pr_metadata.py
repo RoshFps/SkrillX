@@ -128,7 +128,7 @@ class MetadataTests(unittest.TestCase):
         self.assertNotEqual(stale_base, workflow_sha)
         for name in ("change-scope.yml", "proof-scorecard.yml"):
             workflow = yaml.safe_load((root / "workflows" / name).read_text())
-            job = next(iter(workflow["jobs"].values()))
+            job = next(job for job in workflow["jobs"].values() if "steps" in job)
             checkout = next(step for step in job["steps"] if "uses" in step and "actions/checkout@" in step["uses"])
             expected = "${{ github.workflow_sha }}" if name == "change-scope.yml" else "${{ github.event_name == 'pull_request_review' && github.event.pull_request.base.sha || github.workflow_sha }}"
             self.assertEqual(checkout["with"]["ref"], expected)
@@ -138,9 +138,12 @@ class MetadataTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.git("show", f"{stale_base}:.proof/fetch_pr_metadata.py")
             fetch = next(step for step in job["steps"] if step.get("name") == "Fetch candidate metadata without checkout")
-            self.assertEqual(fetch["env"]["BASE_SHA"], "${{ github.event.pull_request.base.sha || github.sha }}")
+            self.assertNotIn("BASE_SHA", fetch["env"])
+            self.assertTrue(job["env"]["BASE_SHA"].startswith("${{ needs.resolve.outputs.base_sha || "))
             triggers = workflow.get("on", workflow.get(True))
-            self.assertIn("edited", triggers["pull_request_target"]["types"])
+            self.assertEqual(triggers["workflow_run"]["workflows"], ["Proof PR Trigger"])
+        trigger = yaml.safe_load((root / "workflows" / "proof-pr-trigger.yml").read_text())
+        self.assertIn("edited", trigger.get("on", trigger.get(True))["pull_request"]["types"])
 
     def test_main_success_and_failure(self):
         env = dict(GITHUB_REPOSITORY="owner/repo", GITHUB_SERVER_URL="https://github.com",

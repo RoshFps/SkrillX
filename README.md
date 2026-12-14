@@ -5,7 +5,7 @@ planning, building, testing, securing, and releasing software with AI.
 
 [![Version](https://img.shields.io/github/v/release/RoshFps/SkrillX?label=version)](https://github.com/RoshFps/SkrillX/releases/latest)
 [![License](https://img.shields.io/github/license/RoshFps/SkrillX?label=license)](LICENSE)
-[![Scorecard Workflow](https://github.com/RoshFps/SkrillX/actions/workflows/proof-scorecard.yml/badge.svg?event=pull_request_target)](https://github.com/RoshFps/SkrillX/actions/workflows/proof-scorecard.yml)
+[![Scorecard Workflow](https://github.com/RoshFps/SkrillX/actions/workflows/proof-scorecard.yml/badge.svg?event=workflow_run)](https://github.com/RoshFps/SkrillX/actions/workflows/proof-scorecard.yml)
 
 SkrillX supports development, QA, security, and release teams.
 Skills guide repeatable work, functional QA exercises application behavior,

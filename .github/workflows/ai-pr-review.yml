@@ -7,7 +7,8 @@ name: AI PR Review
 # pull-request code runs in these jobs, and the reviewer only reads the diff.
 #
 # ANTHROPIC_API_KEY never shares a job or a runner with pull-request code. The
-# workflow runs on pull_request_target, so GitHub takes this file and the
+# workflow starts from workflow_run after "Proof PR Trigger" (GitHub blocks
+# pull_request_target in public repositories), so GitHub takes this file and the
 # reviewer from the default branch, and a pull request cannot edit what
 # receives the key. The key is a secret of the `proof-providers` environment,
 # whose deployment branches must be limited to the default branch. The
@@ -28,19 +29,27 @@ name: AI PR Review
 # must not be a required status check.
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: [Proof PR Trigger]
+    types: [completed]
 
 concurrency:
-  group: ai-pr-review-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+  group: ai-pr-review-${{ github.repository }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
 permissions: {}
 
 jobs:
+  resolve:
+    name: Resolve pull request
+    permissions:
+      pull-requests: read
+    uses: ./.github/workflows/proof-resolve-pull-request.yml
+
   engineering:
     name: AI Engineering Reviewer
-    if: ${{ vars.AI_REVIEW_COMMAND != '' }}
+    needs: resolve
+    if: ${{ vars.AI_REVIEW_COMMAND != '' && needs.resolve.outputs.current == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -57,10 +66,10 @@ jobs:
       AI_REVIEW_COMMAND: ${{ vars.AI_REVIEW_COMMAND }}
       AI_REVIEW_SETUP_COMMAND: ${{ vars.AI_REVIEW_SETUP_COMMAND }}
       AI_REVIEW_WORKING_DIRECTORY: ${{ vars.AI_REVIEW_WORKING_DIRECTORY || '.' }}
-      WITHHELD: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'fork pull requests are not sent to the model provider because fork scanning has not been independently verified.' || '' }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      BASE_REF: refs/heads/${{ github.event.pull_request.base.ref }}
+      WITHHELD: ${{ needs.resolve.outputs.same_repository != 'true' && 'fork pull requests are not sent to the model provider because fork scanning has not been independently verified.' || '' }}
+      HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+      BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+      BASE_REF: ${{ needs.resolve.outputs.base_ref }}
     steps:
       - name: Check out the trusted runtime from the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -80,10 +89,12 @@ jobs:
             fi
           done
       - name: Check out the pull request head as data
-        if: ${{ env.WITHHELD == '' }}
+        # Same-repository heads only: fork heads never share a job with provider credentials.
+        # The event field is set by GitHub, so code scanning can verify the gate.
+        if: ${{ github.event.workflow_run.head_repository.full_name == github.repository && env.WITHHELD == '' && needs.resolve.outputs.same_repository == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ needs.resolve.outputs.head_sha }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
@@ -171,7 +182,8 @@ jobs:
 
   qa:
     name: AI QA Reviewer
-    if: ${{ vars.AI_REVIEW_COMMAND != '' }}
+    needs: resolve
+    if: ${{ vars.AI_REVIEW_COMMAND != '' && needs.resolve.outputs.current == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -188,10 +200,10 @@ jobs:
       AI_REVIEW_COMMAND: ${{ vars.AI_REVIEW_COMMAND }}
       AI_REVIEW_SETUP_COMMAND: ${{ vars.AI_REVIEW_SETUP_COMMAND }}
       AI_REVIEW_WORKING_DIRECTORY: ${{ vars.AI_REVIEW_WORKING_DIRECTORY || '.' }}
-      WITHHELD: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'fork pull requests are not sent to the model provider because fork scanning has not been independently verified.' || '' }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      BASE_REF: refs/heads/${{ github.event.pull_request.base.ref }}
+      WITHHELD: ${{ needs.resolve.outputs.same_repository != 'true' && 'fork pull requests are not sent to the model provider because fork scanning has not been independently verified.' || '' }}
+      HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+      BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+      BASE_REF: ${{ needs.resolve.outputs.base_ref }}
     steps:
       - name: Check out the trusted runtime from the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -211,10 +223,12 @@ jobs:
             fi
           done
       - name: Check out the pull request head as data
-        if: ${{ env.WITHHELD == '' }}
+        # Same-repository heads only: fork heads never share a job with provider credentials.
+        # The event field is set by GitHub, so code scanning can verify the gate.
+        if: ${{ github.event.workflow_run.head_repository.full_name == github.repository && env.WITHHELD == '' && needs.resolve.outputs.same_repository == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ needs.resolve.outputs.head_sha }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
@@ -302,7 +316,8 @@ jobs:
 
   security:
     name: AI Security Reviewer
-    if: ${{ vars.AI_REVIEW_COMMAND != '' }}
+    needs: resolve
+    if: ${{ vars.AI_REVIEW_COMMAND != '' && needs.resolve.outputs.current == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -319,10 +334,10 @@ jobs:
       AI_REVIEW_COMMAND: ${{ vars.AI_REVIEW_COMMAND }}
       AI_REVIEW_SETUP_COMMAND: ${{ vars.AI_REVIEW_SETUP_COMMAND }}
       AI_REVIEW_WORKING_DIRECTORY: ${{ vars.AI_REVIEW_WORKING_DIRECTORY || '.' }}
-      WITHHELD: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'fork pull requests are not sent to the model provider because fork scanning has not been independently verified.' || '' }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      BASE_REF: refs/heads/${{ github.event.pull_request.base.ref }}
+      WITHHELD: ${{ needs.resolve.outputs.same_repository != 'true' && 'fork pull requests are not sent to the model provider because fork scanning has not been independently verified.' || '' }}
+      HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+      BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+      BASE_REF: ${{ needs.resolve.outputs.base_ref }}
     steps:
       - name: Check out the trusted runtime from the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -342,10 +357,12 @@ jobs:
             fi
           done
       - name: Check out the pull request head as data
-        if: ${{ env.WITHHELD == '' }}
+        # Same-repository heads only: fork heads never share a job with provider credentials.
+        # The event field is set by GitHub, so code scanning can verify the gate.
+        if: ${{ github.event.workflow_run.head_repository.full_name == github.repository && env.WITHHELD == '' && needs.resolve.outputs.same_repository == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ needs.resolve.outputs.head_sha }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
@@ -433,7 +450,8 @@ jobs:
 
   repo-standards:
     name: AI Repo Standards Reviewer
-    if: ${{ vars.AI_REVIEW_COMMAND != '' }}
+    needs: resolve
+    if: ${{ vars.AI_REVIEW_COMMAND != '' && needs.resolve.outputs.current == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -450,10 +468,10 @@ jobs:
       AI_REVIEW_COMMAND: ${{ vars.AI_REVIEW_COMMAND }}
       AI_REVIEW_SETUP_COMMAND: ${{ vars.AI_REVIEW_SETUP_COMMAND }}
       AI_REVIEW_WORKING_DIRECTORY: ${{ vars.AI_REVIEW_WORKING_DIRECTORY || '.' }}
-      WITHHELD: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'fork pull requests are not sent to the model provider because fork scanning has not been independently verified.' || '' }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      BASE_REF: refs/heads/${{ github.event.pull_request.base.ref }}
+      WITHHELD: ${{ needs.resolve.outputs.same_repository != 'true' && 'fork pull requests are not sent to the model provider because fork scanning has not been independently verified.' || '' }}
+      HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+      BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+      BASE_REF: ${{ needs.resolve.outputs.base_ref }}
     steps:
       - name: Check out the trusted runtime from the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -473,10 +491,12 @@ jobs:
             fi
           done
       - name: Check out the pull request head as data
-        if: ${{ env.WITHHELD == '' }}
+        # Same-repository heads only: fork heads never share a job with provider credentials.
+        # The event field is set by GitHub, so code scanning can verify the gate.
+        if: ${{ github.event.workflow_run.head_repository.full_name == github.repository && env.WITHHELD == '' && needs.resolve.outputs.same_repository == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ needs.resolve.outputs.head_sha }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
@@ -564,8 +584,8 @@ jobs:
 
   consolidate:
     name: AI PR Review Consolidation
-    if: ${{ always() && vars.AI_REVIEW_COMMAND != '' }}
-    needs: [engineering, qa, security, repo-standards]
+    if: ${{ always() && vars.AI_REVIEW_COMMAND != '' && needs.resolve.outputs.current == 'true' }}
+    needs: [resolve, engineering, qa, security, repo-standards]
     runs-on: ubuntu-latest
     steps:
       - name: Download reviewer results

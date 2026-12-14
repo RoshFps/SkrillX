@@ -16,7 +16,7 @@ when upgrading. Reviewer uploads use the upload action's default archived
 format. A successful live AI consolidation run is still required to verify
 the provider integration.
 
-SonarQube analysis uses pinned `SonarSource/sonarqube-scan-action` v8.3.0,
+SonarQube analysis uses pinned `SonarSource/sonarqube-scan-action` v8.5.1,
 which fixes GPG key retrieval through HTTPS proxies and updates its bundled
 `actions/cache` to v5.1.0. Inputs and `SONAR_TOKEN` handling are unchanged.
 A successful live SonarQube run is still required to verify the provider
@@ -40,6 +40,8 @@ publishing.
 
 | Installed file | Workflow / check names | Activation |
 | --- | --- | --- |
+| `proof-pr-trigger.yml` | `Proof PR Trigger` | Pull-request entry point: no permissions, no secrets, no checkout; the Proof workflows below run from the default branch when it completes |
+| `proof-resolve-pull-request.yml` | `Resolve pull request` (reusable) | Looks the triggering pull request up from the API and confirms its head is still the exact triggering commit |
 | `proof-scorecard.yml` | `Proof Scorecard` | Always for supported PR events and manual dispatch |
 | `repository-validation.yml` | `Validate / repository`, `Validate / docs`, `Validate / ground truth` | Installed validators and repository configuration |
 | `change-scope.yml` | `PR Change Scope` | **PR Size / Files & LOC** workflow: measured/limit tables, counted/excluded totals; neutral while advisory, failing when enforced |
@@ -195,10 +197,23 @@ provider workflows in parallel
         -. optional trusted reconciliation .-> bounded Pages badge/report
 ```
 
-`proof-scorecard.yml` runs as trusted `pull_request_target` code. It checks
-out executable runtime only from the exact base SHA, sparse-checks out the exact
-PR-head policy/configuration as fixed-path non-symlink data, and never executes
-candidate code with the GitHub token. It waits up to 1,800 seconds, writes paired
+GitHub blocks `pull_request_target` in public repositories by default, so the
+Proof workflows no longer use it. `proof-pr-trigger.yml` is a `pull_request`
+workflow with no permissions, secrets or checkout. `proof-scorecard.yml`,
+`pr-metadata.yml` and `change-scope.yml` start from `workflow_run` when it
+completes, which always runs their default-branch files, and resolve the pull
+request through `proof-resolve-pull-request.yml` from fields GitHub sets on the
+triggering run, never from anything that run produced.
+
+`proof-scorecard.yml` runs as trusted default-branch `workflow_run` code. It checks
+out executable runtime only from the trusted workflow revision, reads the exact
+PR-head `.proof/policy.yaml` as Git object data through
+`.proof/fetch_pr_metadata.py` (no checkout of the candidate tree, so no
+pull-request code reaches the runner), and never executes candidate code with
+the GitHub token. The FOSSA and Snyk workflows check out the pull-request head
+only when `github.event.pull_request.head.repo.full_name == github.repository`,
+written on the checkout step itself, so fork heads never share a job with
+provider credentials. It waits up to 1,800 seconds, writes paired
 timestamped scorecard JSON and Markdown plus timestamped evidence, appends the
 Markdown to the job summary, and uploads `.artifacts/proof` as
 `proof-scorecard-<run-id>`. Both scorecard commands pass
