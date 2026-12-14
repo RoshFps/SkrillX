@@ -538,12 +538,8 @@ class ActivationDiagnosticsTests(unittest.TestCase):
         self.assertIn("Local variable unset: PROOF_UNIT_TEST_COMMAND", rows["unit-tests"]["configuration_gaps"])
         self.assertEqual(rows["unit-tests"]["evidence"]["status"], "missing")
         self.assertFalse(rows["runtime-soak"]["selected"])
+        self.assertTrue(rows["runtime-soak"]["manual"])
         self.assertTrue(rows["runtime-soak"]["guide"].endswith("#runtime-soak"))
-        # Checks without a built-in provider stay listed and say what is missing.
-        self.assertIsNone(rows["runtime-assurance"]["authoritative_provider"])
-        self.assertFalse(rows["runtime-assurance"]["evidence"]["verified"])
-        self.assertIn("No built-in provider is available for this check.",
-                      rows["runtime-assurance"]["configuration_gaps"])
 
     def test_selected_failure_stale_evidence_and_manual_execution_stay_distinct(self):
         path = self.target / ".artifacts/proof/evidence.json"

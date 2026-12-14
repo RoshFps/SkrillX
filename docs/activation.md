@@ -207,12 +207,12 @@ merge checks separately so a disabled producer cannot leave merges waiting.
 **Deep SAST** — Detect security vulnerabilities through semantic source analysis.
 
 - Stage / evidence subject: `change` / `git-commit`.
-- Provider selection: `github-codeql`; alternatives: `snyk-code`, `semgrep-app`.
+- Provider selection: `github-codeql`; alternatives: `github-codeql-default-setup`, `snyk-code`, `semgrep-app`.
 - Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/codeql.yml`.
 - Configuration / enablement: `PROOF_CODEQL_LANGUAGES`; no provider secret declared.
 - Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
 - Verification: require authoritative evidence for the exact `git-commit`; see the common verification, enforcement, and disabling steps above.
-- Practical guide: [setup and limits](proof/control-setup.md).
+- Practical guide: [setup and limits](providers/codeql.md).
 
 ### dependency-change-review
 
@@ -256,16 +256,16 @@ merge checks separately so a disabled producer cannot leave merges waiting.
 
 - Stage / evidence subject: `release` / `artifact`.
 - Provider selection: `github-artifact-attestations`.
-- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/artifact-provenance.yml`.
-- Configuration / enablement: `PROOF_ARTIFACT_PROVENANCE_ENABLED`; no provider secret declared.
-- Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/lifecycle-verification.yml`, `.proof/lifecycle.json`.
+- Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
+- Execution: Explicit workflow_dispatch with an owned immutable subject and lifecycle configuration.
 - Verification: require authoritative evidence for the exact `artifact`; see the common verification, enforcement, and disabling steps above.
-- Practical guide: [setup and limits](proof/control-setup.md).
+- Practical guide: [setup and limits](providers/lifecycle.md).
 
 Alternatively, explicitly adopt `artifact-provenance.yml` for independent
 published-asset verification or native build provenance. The installed
 standalone workflow does not require lifecycle adoption; see the
-[setup guide](proof/control-setup.md).
+[independent setup guide](providers/independent-security.md).
 
 ### static-quality
 
@@ -284,7 +284,7 @@ standalone workflow does not require lifecycle adoption; see the
 **Dependency Vulnerability** — Detect known vulnerabilities in resolved dependencies.
 
 - Stage / evidence subject: `change` / `git-commit`.
-- Provider selection: `snyk-open-source`; alternatives: `fossa`.
+- Provider selection: `snyk-open-source`; alternatives: `trivy-repository-vulnerabilities`, `fossa`.
 - Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/snyk.yml`.
 - Configuration / enablement: `SNYK_OPEN_SOURCE_ENABLED`; secret names: `SNYK_TOKEN`.
 - Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
@@ -357,71 +357,92 @@ standalone workflow does not require lifecycle adoption; see the
 
 - Stage / evidence subject: `pre-release` / `environment`.
 - Provider selection: `repository-soak`.
-- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/soak.yml`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/lifecycle-verification.yml`, `.proof/lifecycle.json`.
 - Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
-- Execution: Run the configured provider locally or on its documented CI trigger; inspect the exact-subject result.
+- Execution: Explicit workflow_dispatch with an owned immutable subject and lifecycle configuration.
 - Verification: require authoritative evidence for the exact `environment`; see the common verification, enforcement, and disabling steps above.
-- Practical guide: [setup and limits](proof/control-setup.md).
+- Practical guide: [setup and limits](providers/lifecycle.md).
 
 ### container-vulnerability
 
 **Container Vulnerability** — Detect vulnerabilities in container images.
 
 - Stage / evidence subject: `release` / `artifact`.
-- Provider selection: none built in yet. Selecting this check reports missing
-  evidence until you add a provider to `.proof/providers.yaml` and its producer runs.
+- Provider selection: `trivy-container-image`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/lifecycle-verification.yml`, `.proof/lifecycle.json`.
+- Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
+- Execution: Explicit workflow_dispatch with an owned immutable subject and lifecycle configuration.
 - Verification: require authoritative evidence for the exact `artifact`; see the common verification, enforcement, and disabling steps above.
+- Practical guide: [setup and limits](providers/lifecycle.md).
 
 ### iac-misconfiguration
 
 **IaC Misconfiguration** — Detect insecure infrastructure-as-code configuration.
 
-- Stage / evidence subject: `change` / `git-commit`.
-- Provider selection: none built in yet. Selecting this check reports missing
-  evidence until you add a provider to `.proof/providers.yaml` and its producer runs.
+- Stage / evidence subject: `change-and-release` / `git-commit`.
+- Provider selection: `trivy-iac-config`; alternatives: `trivy-repository-iac`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/lifecycle-verification.yml`, `.proof/lifecycle.json`.
+- Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
+- Execution: Explicit workflow_dispatch with an owned immutable subject and lifecycle configuration.
 - Verification: require authoritative evidence for the exact `git-commit`; see the common verification, enforcement, and disabling steps above.
+- Practical guide: [setup and limits](providers/lifecycle.md).
 
 ### artifact-sbom
 
 **Artifact SBOM** — Record the software components contained in an artifact.
 
 - Stage / evidence subject: `release` / `artifact`.
-- Provider selection: none built in yet. Selecting this check reports missing
-  evidence until you add a provider to `.proof/providers.yaml` and its producer runs.
+- Provider selection: `trivy-artifact-sbom`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/lifecycle-verification.yml`, `.proof/lifecycle.json`.
+- Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
+- Execution: Explicit workflow_dispatch with an owned immutable subject and lifecycle configuration.
 - Verification: require authoritative evidence for the exact `artifact`; see the common verification, enforcement, and disabling steps above.
+- Practical guide: [setup and limits](providers/lifecycle.md).
 
 ### artifact-vulnerability
 
 **Artifact Vulnerability** — Detect vulnerabilities in a built release artifact.
 
 - Stage / evidence subject: `release` / `artifact`.
-- Provider selection: none built in yet. Selecting this check reports missing
-  evidence until you add a provider to `.proof/providers.yaml` and its producer runs.
+- Provider selection: `trivy-artifact-sbom-scan`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/lifecycle-verification.yml`, `.proof/lifecycle.json`.
+- Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
+- Execution: Explicit workflow_dispatch with an owned immutable subject and lifecycle configuration.
 - Verification: require authoritative evidence for the exact `artifact`; see the common verification, enforcement, and disabling steps above.
+- Practical guide: [setup and limits](providers/lifecycle.md).
 
 ### deployment-policy
 
 **Deployment Policy** — Verify deployment approval and environment policy.
 
 - Stage / evidence subject: `deployment` / `environment`.
-- Provider selection: none built in yet. Selecting this check reports missing
-  evidence until you add a provider to `.proof/providers.yaml` and its producer runs.
+- Provider selection: `repository-deployment-policy`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/lifecycle-verification.yml`, `.proof/lifecycle.json`.
+- Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
+- Execution: Explicit workflow_dispatch with an owned immutable subject and lifecycle configuration.
 - Verification: require authoritative evidence for the exact `environment`; see the common verification, enforcement, and disabling steps above.
+- Practical guide: [setup and limits](providers/lifecycle.md).
 
 ### dynamic-application-security
 
 **Dynamic Application Security** — Detect vulnerabilities in a running application.
 
 - Stage / evidence subject: `post-deployment` / `environment`.
-- Provider selection: none built in yet. Selecting this check reports missing
-  evidence until you add a provider to `.proof/providers.yaml` and its producer runs.
+- Provider selection: `zap-baseline-local`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/lifecycle-verification.yml`, `.proof/lifecycle.json`.
+- Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
+- Execution: Explicit workflow_dispatch with an owned immutable subject and lifecycle configuration.
 - Verification: require authoritative evidence for the exact `environment`; see the common verification, enforcement, and disabling steps above.
+- Practical guide: [setup and limits](providers/lifecycle.md).
 
 ### runtime-assurance
 
 **Runtime Assurance** — Verify runtime security and operational safeguards.
 
 - Stage / evidence subject: `runtime` / `environment`.
-- Provider selection: none built in yet. Selecting this check reports missing
-  evidence until you add a provider to `.proof/providers.yaml` and its producer runs.
+- Provider selection: `repository-runtime-assurance`.
+- Installed prerequisites: `.proof/policy.yaml`, `.proof/providers.yaml`, `.github/workflows/lifecycle-verification.yml`, `.proof/lifecycle.json`.
+- Configuration / enablement: repository-owned configuration and provider prerequisites; no provider secret declared.
+- Execution: Explicit workflow_dispatch with an owned immutable subject and lifecycle configuration.
 - Verification: require authoritative evidence for the exact `environment`; see the common verification, enforcement, and disabling steps above.
+- Practical guide: [setup and limits](providers/lifecycle.md).
