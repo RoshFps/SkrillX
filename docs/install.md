@@ -183,7 +183,7 @@ Commit this file. It holds only what nothing else owns:
 
 ```toml
 [toolkit]
-revision = "v2.2.0"
+revision = "v2.3.0"
 components = ["proof", "skills"]
 install_set = "starter"
 

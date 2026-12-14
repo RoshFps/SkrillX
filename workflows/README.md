@@ -368,7 +368,8 @@ See [ruleset guidance](../rulesets/README.md) before adding contexts.
 `skrillx-setup.yml` is not installed by the installer. Copy it into a
 consuming repository's `.github/workflows/` and run it manually
 (`workflow_dispatch`). It downloads `skrillx.pyz` from the pinned release
-tag you supply, verifies it against the SHA-256 you supply, runs
+tag you supply (for example `v2.3.0`), verifies it against the SHA-256 you
+supply (published in the release notes), runs
 `skrillx init --preview` into the job summary, and, when `apply=true`,
 commits the installation to an `skrillx/setup-<tag>` branch and opens a
 pull request with `gh`. Discovered repository commands appear in the preview
