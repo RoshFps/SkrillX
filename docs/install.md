@@ -54,6 +54,37 @@ into your repository exactly as a checkout does. Always verify a downloaded
 archive against its `.sha256` asset from the same pinned release; `update`
 never fetches anything on its own.
 
+## Fresh starter installation
+
+Fresh `init` defaults to `--install-set starter`
+with `--components proof,skills` and the existing seven starter skills for the
+selected clients.
+
+Starter installs the 11 Core workflows (scorecard, repository validation
+including documentation and ground truth, PR size, PR metadata, build, unit
+tests, changed-code coverage, format/lint, migrations, Semgrep CE and Gitleaks)
+plus the `proof-pr-trigger.yml` and `proof-resolve-pull-request.yml` helpers
+that start the scorecard, PR size and PR metadata through `workflow_run`. The
+existing Core policy still selects all 12 advisory checks. A missing scanner
+or command remains unverified; lean installation does not waive coverage.
+
+Starter differs from `--install-set full` in its components: fresh starter
+installs Proof and skills, while QA orchestration needs explicit adoption.
+`--install-set full` keeps the legacy defaults. Neither selects the GitHub
+profile or Pages; `--profile github` and the optional scorecard badge/Pages
+setup are separate choices. The low-level `tooling/install.py` retains its full
+legacy default; use the CLI for the fresh starter path. See the
+[activation index](activation.md) before adopting further checks.
+
+Existing configurations and locks without `install_set` keep full behavior.
+Existing client directories alone do not establish a previous toolkit install.
+A fresh merge records the canonical baseline for an existing customized skill,
+so a later update preserves it as a conflict. There is no automatic migration or pruning, and changing an existing set with
+`init` is refused. Updates preserve configurations, owned workflows, custom
+files, and recorded skills. A manually adopted optional workflow in a starter
+installation is left in place. Proof-only installations create no client skill
+directories; Claude-only installs populate `.claude/skills/` only.
+
 ## Set up a repository
 
 ```bash
@@ -85,7 +116,8 @@ or an interactive confirmation. Options:
 
 | Option | Effect |
 | --- | --- |
-| `--components proof,skills,qa` | Install a subset; each component is independently adoptable |
+| `--install-set starter\|full` | Fresh default: starter; persisted in configuration and lock. Existing missing metadata retains full behavior |
+| `--components proof,skills,qa` | Choose components; fresh default is proof,skills; QA orchestration requires explicit adoption |
 | `--clients codex,claude-code` | Project skill directories to populate (`.agents/skills`, `.claude/skills`); defaults to detected clients |
 | `--skills starter\|all\|name,...` | Skills to install; the starter set is small and review-oriented |
 | `--profile github` | Add the optional GitHub provider profile |
@@ -152,7 +184,8 @@ Commit this file. It holds only what nothing else owns:
 ```toml
 [toolkit]
 revision = "v2.2.0"
-components = ["proof", "skills", "qa"]
+components = ["proof", "skills"]
+install_set = "starter"
 
 [agents]
 clients = ["codex", "claude-code"]
@@ -165,6 +198,9 @@ profiles = ".proof/profiles.yaml"
 actions = true            # false after init --no-actions; update never adds workflows then
 github_profile = false    # true after init --profile github
 ```
+
+`install_set` is also stored under `toolkit` in the managed-file lock; its absence
+means the full legacy plan. The lock format remains version 1.
 
 `actions` and `github_profile` record the installation mode chosen at `init`
 so `update` reproduces it even when a workflow file of the same name is
