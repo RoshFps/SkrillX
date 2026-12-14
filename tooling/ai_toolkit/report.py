@@ -40,7 +40,7 @@ REVIEW_SKILLS = {
 REASON_ACTIONS = {
     "configuration-missing": "Install the provider CLI or configuration named in the reason, then rerun.",
     "credential-missing": "Add the provider credential as a secret of the proof-providers environment (or export it locally), then rerun.",
-    "credential-withheld": "Fork pull requests are not sent to the provider; set PROOF_PROVIDERS_SCAN_FORKS=true to scan them.",
+    "credential-withheld": "Credentials are withheld from fork pull requests. Use a trusted same-repository review flow; do not expose provider secrets to fork code.",
     "authentication-failed": "Rotate or fix the provider credential; the current one was rejected.",
     "execution-error": "Open the provider run log; the command failed before producing a result.",
     "analysis-incomplete": "The provider did not finish evaluating this revision; rerun once its analysis completes or raise the timeout.",
@@ -276,6 +276,15 @@ def render_doctor(target: Path, doctor_report: dict[str, Any], rows: list[dict[s
     lines.append("")
     lines.append(" | ".join(f"{state}: {count}" for state, count in counts.items()))
     lines.append("")
+    if doctor_report.get("activation"):
+        lines.append("All check activation:")
+        for item in doctor_report["activation"]:
+            evidence = item["evidence"]
+            lines.append(f"  {item['id']}: {item['policy_mode']}; evidence {evidence['status']} for {evidence['revision'] or 'no revision'}")
+            lines.append(f"    Gaps: {'; '.join(item['configuration_gaps']) or 'none detected; execution still unverified'}")
+            lines.append(f"    Guide: {item['guide']}")
+            lines.append(f"    Next: {item['next_steps'][-2]}")
+        lines.append("")
     lines.append("Proof diagnostics:")
     for row in doctor_report.get("checks", []):
         lines.append(f"  [{row['status'].upper()}] {row['id']}: {row['message']}")

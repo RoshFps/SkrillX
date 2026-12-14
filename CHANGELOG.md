@@ -8,6 +8,19 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+- Fresh `skrillx init` defaults to a lean starter installation
+  (`--install-set starter`): Proof, the starter skills, the Core workflows and
+  their `workflow_run` helpers. QA orchestration needs explicit adoption, and
+  existing installations without `install_set` keep full behavior.
+- `skrillx doctor` lists all 33 checks with their selection, local
+  configuration gaps, credential names and whether evidence is bound to `HEAD`,
+  without running producers. A generated [activation index](docs/activation.md)
+  covers every check, and a [reading evidence guide](docs/proof/reading-evidence.md)
+  explains scorecard results.
+- The documentation validator satisfies mappings only from Git-tracked files,
+  still link-checks new untracked documents, skips generated and dependency
+  trees, and fails when Git cannot list files instead of widening the scan.
+
 - Upgrade the published PR scorecard. It lists all 33 built-in checks near the
   top, grouped as selected, available to adopt and relevant later. Each check
   shows its configured provider, links to that provider's configuration and

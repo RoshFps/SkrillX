@@ -20,6 +20,10 @@ developing the toolkit,
 the [Guardrails to Proof migration](proof/migrating-from-guardrails.md),
 and the [changelog](../CHANGELOG.md) with [v1.0.0 release notes](releases/v1.0.0.md).
 
+The [activation index](activation.md) covers all 33 checks. The
+[reading evidence guide](proof/reading-evidence.md) preserves detailed setup,
+provider limitations, and scorecard interpretation.
+
 ## Guides by area
 
 | Directory | Contents |
@@ -74,6 +78,10 @@ Current guides formerly at `docs/architecture.md`, `docs/proof.md`,
 The five `docs/*-standard*.md` guides are now under `docs/standards/`, and
 `docs/superpowers/` became `docs/archive/`. Runtime paths and release tags did
 not move.
+
+See [documentation mappings and execution](proof/documentation-validation.md) for
+practical consumer setup. `tooling/activation.py` owns shared activation hints
+and renders the index; both doctor commands use those same hints.
 
 ## Documentation coverage check
 
