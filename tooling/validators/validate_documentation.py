@@ -107,8 +107,8 @@ FALLBACK_EXCLUDES = {
 }
 
 
-def repository_files(root: Path) -> list[Path]:
-    """Tracked files in Git; deterministic, pruned traversal for source snapshots.
+def repository_files(root: Path, *, tracked_only: bool = False) -> list[Path]:
+    """Files Git would track (committed, or untracked and not ignored); pruned traversal for snapshots.
 
     A broken/unavailable Git query in a repository is an error, never permission
     to widen the scan to ignored files. Symlinks cannot escape the source root.
@@ -127,6 +127,14 @@ def repository_files(root: Path) -> list[Path]:
         raw = subprocess.run([*INVENTORY_GIT, "ls-files", "--cached", "-z", "--", "."], cwd=root,
                              capture_output=True, check=True).stdout
         paths = [root / value.decode("utf-8", errors="surrogateescape") for value in raw.split(b"\0") if value]
+        # New, not-yet-committed documents are link-checked too, except ignored
+        # files and generated or third-party trees. They never satisfy a mapping.
+        raw = b"" if tracked_only else subprocess.run([*INVENTORY_GIT, "ls-files", "--others", "--exclude-standard", "-z", "--", "."], cwd=root,
+                             capture_output=True, check=True).stdout
+        for value in raw.split(b"\0"):
+            relative = Path(value.decode("utf-8", errors="surrogateescape")) if value else None
+            if relative is not None and not FALLBACK_EXCLUDES.intersection(relative.parts):
+                paths.append(root / relative)
     elif has_git_metadata:
         raise ValueError("Git could not inventory tracked documentation")
     else:
@@ -191,7 +199,7 @@ def validate_document_targets(
     root: Path,
     policy: dict[str, Any],
 ) -> list[str]:
-    files = [path.relative_to(root.resolve()).as_posix() for path in repository_files(root)]
+    files = [path.relative_to(root.resolve()).as_posix() for path in repository_files(root, tracked_only=True)]
     failures: list[str] = []
     for mapping in policy["mappings"]:
         for pattern in mapping["documents"]:

@@ -50,9 +50,11 @@ not run either command. See [activation](../activation.md#documentation-validati
 
 ## Inventory boundary
 
-In Git, validation scans Git-tracked repository files, including staged additions.
-Ignored or untracked dependency/generated Markdown cannot break the scan or satisfy
-a document mapping. Inventory queries disable filesystem monitors, hooks, and
+In Git, document mappings are satisfied only by Git-tracked files, including
+staged additions. Link checks also cover new untracked Markdown that Git does
+not ignore, so a broken link is caught before the first commit. Ignored files and
+dependency or generated trees (such as `node_modules/`, `.venv/`, `dist/` and
+`.artifacts/`) cannot break the scan or satisfy a mapping. Inventory queries disable filesystem monitors, hooks, and
 optional Git locks so setup inspection cannot invoke repository-configured helpers.
 Intentionally tracked generated documentation is still source
 owned by the repository and is checked. A failed Git inventory query is an error.

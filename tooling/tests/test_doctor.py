@@ -522,6 +522,7 @@ class AdapterDiagnosticTests(DoctorTests):
 
 
 class ActivationDiagnosticsTests(unittest.TestCase):
+    target: Path  # set by the shared DoctorTests.setUp
     setUp = DoctorTests.setUp
     git = DoctorTests.git
     report = DoctorTests.report

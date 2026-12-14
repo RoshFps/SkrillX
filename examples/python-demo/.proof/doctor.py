@@ -304,7 +304,8 @@ def activation_rows(target: Path, documents: list[dict], selected: dict, provide
                            "configuration_gaps": ["No built-in provider is available for this check."],
                            "variables": [], "credentials": [], "manual": False,
                            "guide": f"{activation.GUIDE_URL}#{identifier}",
-                           "next_steps": ["Add a provider for this check to .proof/providers.yaml before selecting it."],
+                           "next_steps": ["Add a provider for this check to .proof/providers.yaml before selecting it.",
+                                          "Verify exact-subject authoritative evidence; configuration is not a pass."],
                            "evidence": {"revision": subject.get("revision"), "subject_type": subject.get("type"),
                                         "current_head": head, "bound_to_head": False, "status": "missing",
                                         "verified": False}})
