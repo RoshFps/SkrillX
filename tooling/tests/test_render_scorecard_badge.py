@@ -52,11 +52,6 @@ def scorecard(
 
 
 # Labels for lifecycle and Trivy providers ship before their catalog entries.
-PENDING_CATALOG_PROVIDERS = {
-    "trivy-repository-vulnerabilities", "trivy-repository-iac", "github-codeql-default-setup",
-    "trivy-iac-config", "trivy-container-image", "trivy-artifact-sbom", "trivy-artifact-sbom-scan",
-    "repository-deployment-policy", "zap-baseline-local", "repository-runtime-assurance",
-}
 
 
 class RendererTests(unittest.TestCase):
@@ -413,15 +408,13 @@ class RendererTests(unittest.TestCase):
     def test_public_provider_labels_match_builtin_catalog_capabilities(self) -> None:
         config = json.loads((ROOT / "policies/provider-config.yaml").read_text())
         for provider_id, (name, capabilities) in MODULE.PUBLIC_PROVIDERS.items():
-            if provider_id in PENDING_CATALOG_PROVIDERS:
-                continue
             provider = config["providers"][provider_id]
             self.assertEqual(name, provider["display_name"])
             self.assertEqual(set(capabilities), set(provider["capabilities"]))
             for control_id in capabilities:
                 value = {"id": provider_id, "display_name": "Not published"}
                 self.assertEqual(MODULE._provider_label(control_id, {"configured_provider": value}), name)
-        self.assertEqual(set(MODULE.PUBLIC_PROVIDERS) - PENDING_CATALOG_PROVIDERS, set(config["providers"]))
+        self.assertEqual(set(MODULE.PUBLIC_PROVIDERS), set(config["providers"]))
 
     def breakdown_card(self) -> dict[str, Any]:
         card = scorecard(status="ORANGE", enforced=(1, 1), advisory=(1, 4))

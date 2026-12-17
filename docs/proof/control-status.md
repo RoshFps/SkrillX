@@ -28,6 +28,22 @@ passed for the exact subject. Default scorecards omit inactive controls;
 `GRAY` rows appear only when `--all-catalog-controls` requests the complete
 catalog view.
 
+## Published scorecard counts
+
+The published summary calls advisory and enforced controls **selected checks**.
+Selection means inclusion in the policy for this evaluation; it does not prove
+execution or enforcement. The passed fraction counts only selected checks.
+Failed, blocked, and unverified results are displayed separately rather than
+combined as “not passed.” Missing evidence remains unverified, never passed.
+
+**Inactive** counts reported controls not selected for this evaluation,
+including controls evaluated on another subject. Inactive counts are shown
+separately and excluded from the selected denominator; they are not assigned
+to the enforced or advisory result counts. A missing row is not assumed
+inactive. Incomplete or inconsistent evidence displays an unavailable breakdown
+instead of invented counts. With no enforced checks, the summary says
+**No checks enforced**. All toolkit checks remain optional to adopt and enforce.
+
 ## Common interpretations
 
 | Observation | Interpretation |
@@ -50,9 +66,11 @@ Capabilities outside selected profiles are omitted by default. In a complete
 `--all-catalog-controls` view they appear `GRAY` unless a repository adds a
 runnable mode override.
 
-Future lifecycle capabilities marked `evidence-only` are also omitted by
-default and appear `GRAY` only in the complete catalog view. They cannot be
-selected or promoted until runtime/provider contracts are implemented.
+The optional lifecycle capabilities now have producers, but no new profile
+defaults. Explicit advisory overrides and manual receipt collection are required;
+their artifact and verification-environment subjects stay separate from the
+commit. See [lifecycle setup](../providers/lifecycle.md). Any future capability
+still marked `evidence-only` remains unavailable for activation.
 
 Runnable controls also declare an enforcement policy. `promotable` controls
 may move from advisory to enforced after validation. `advisory-only` controls

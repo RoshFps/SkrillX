@@ -1,13 +1,18 @@
 # Providers
 
-A provider produces evidence for one or more capabilities. Repository and
-GitHub providers are installed by the Proof installer; external providers
-are opt-in and need a credential the consumer owns. This section documents
-each external provider's prerequisites, credential, check identity, outcomes,
-and the diagnostics that tell you where setup stands.
+A provider definition declares how evidence for a capability is recognized.
+It does not prove that the integration is installed, activated, authenticated,
+or verified in a consuming repository. The installer copies only the files
+included in the selected installation profile. Some providers require a
+separately configured GitHub integration, consumer-generated workflow, or
+repository-owned command; artifact and environment subjects have additional
+collection gaps. See the complete [provider implementation inventory](availability.md).
+This section documents provider prerequisites, credentials, check identities,
+outcomes, and the diagnostics that tell you where setup stands.
 
 | Provider | Capabilities | Credential | Template | Command ownership | Guide |
 | --- | --- | --- | --- | --- | --- |
+| GitHub CodeQL default setup | `deep-sast` | `GITHUB_TOKEN` with read access to Actions, checks, PRs, contents, and security events | none (GitHub-managed) | Explicitly selected managed setup; every configured language must be proven | [codeql.md](codeql.md) |
 | SonarQube | `static-quality`, `changed-code-coverage` | `SONAR_TOKEN` | `workflows/sonar.yml` | Scanner action plus the quality-gate wait action | [sonarqube.md](sonarqube.md) |
 | Snyk Code | `deep-sast` | `SNYK_TOKEN` | `workflows/snyk.yml` | Adapter: `snyk code test` | [snyk.md](snyk.md) |
 | Snyk Open Source | `dependency-vulnerability` | `SNYK_TOKEN` | `workflows/snyk.yml` | Adapter: `snyk test` | [snyk.md](snyk.md) |
@@ -220,3 +225,30 @@ the standalone adapter workflows.
    `FOSSA`, `Snyk Code`, or `Snyk Open Source` checks and their exact-revision
    evidence before changing required checks. Missing credentials, withheld
    fork credentials, and incomplete scans do not establish a passing result.
+
+## Optional lifecycle producers
+
+The [lifecycle guide](lifecycle.md) covers the executable providers
+`trivy-container-image`, `trivy-iac-config`, `trivy-artifact-sbom`,
+`trivy-artifact-sbom-scan`, `repository-deployment-policy`,
+`zap-baseline-local`, `repository-runtime-assurance`, and the completed typed
+collection paths for `github-artifact-attestations` and `repository-soak`.
+They require explicit repository activation and a real owned verification
+fixture. Their existence is not evidence that they have run in a consumer.
+
+## Independent adoption
+
+For release provenance and Trivy without deployment or runtime setup, use the
+[independent security guide](independent-security.md). Repository dependencies
+and IaC have optional native PR providers; image scans and release-asset
+verification retain their artifact scope. Advanced lifecycle remains manual;
+its existing signed-receipt collector is unchanged.
+
+## Selection, adoption, and execution
+
+Use the [selection and stage guide](availability.md#selection-and-stage) to
+distinguish selected checks, tools available to adopt, and checks relevant later.
+Advisory or Enforced is independent of activation and execution. Inspect the
+revision-bound scorecard and producer evidence for results; this provider catalog
+is not a claim that every listed tool is running. Checks remain optional and
+polyglot examples remain manual.

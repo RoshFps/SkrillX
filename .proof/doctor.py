@@ -297,19 +297,6 @@ def activation_rows(target: Path, documents: list[dict], selected: dict, provide
     for control in documents[2]["controls"]:
         identifier = control["id"]
         selection = selected.get(identifier)
-        if identifier not in selections:
-            output.append({"id": identifier, "name": control["name"], "stage": control["stage"],
-                           "selected": selection is not None, "policy_mode": selection["mode"] if selection else "not_activated",
-                           "authoritative_provider": None, "installed_prerequisites": [],
-                           "configuration_gaps": ["No built-in provider is available for this check."],
-                           "variables": [], "credentials": [], "manual": False,
-                           "guide": f"{activation.GUIDE_URL}#{identifier}",
-                           "next_steps": ["Add a provider for this check to .proof/providers.yaml before selecting it.",
-                                          "Verify exact-subject authoritative evidence; configuration is not a pass."],
-                           "evidence": {"revision": subject.get("revision"), "subject_type": subject.get("type"),
-                                        "current_head": head, "bound_to_head": False, "status": "missing",
-                                        "verified": False}})
-            continue
         provider_id = selections[identifier]["authoritative"]
         hint = activation.hints(control, provider_id, providers[provider_id], target=target)
         files = [{"path": relative, "installed": (target / relative).is_file()

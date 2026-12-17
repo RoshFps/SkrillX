@@ -380,3 +380,29 @@ installation; add `qa` to adopt QA orchestration explicitly.
 The checkout does not persist credentials. The workflow token is exposed only
 to the `git push` and `gh pr create` commands, never to the downloaded archive
 or to the preview step.
+
+## Optional lifecycle verification
+
+`lifecycle-verification.yml` is installed as a manual (`workflow_dispatch`)
+workflow. It builds an isolated verification artifact, runs real Trivy scans,
+CycloneDX generation, local ZAP, deployment/runtime probes and a bounded soak,
+then separately attests the image and typed receipt. It changes no required
+checks or policy defaults. Lifecycle receipt import requires both
+`PROOF_LIFECYCLE_ENABLED=true` and `PROOF_SCORECARD_STAGE=lifecycle`. Ordinary PR
+scorecards evaluate pull-request development and do not import later-stage
+artifact/environment companions. Missing evidence and actual failed
+results remain visible. See [lifecycle setup and trust](../docs/providers/lifecycle.md)
+for BuildKit, pinned fixture, sandbox, signature and bootstrap requirements.
+
+## Independent provenance and Trivy starters
+
+`artifact-provenance.yml` supports exact published release-asset verification
+with just a release tag, separately from its compatible native build-provenance
+mode. `trivy.yml` supplies independent dependency, IaC and digest-pinned image
+scans, with an SBOM for images. Neither starter requires deployment or the
+advanced manual `lifecycle-verification.yml` workflow.
+
+**Trivy Repository Dependencies** (`trivy-repository-vulnerabilities`) and
+**Trivy Repository IaC** (`trivy-repository-iac`) are optional selectable PR
+providers. Existing provider selections and required checks are unchanged.
+See [setup and evidence boundaries](../docs/providers/independent-security.md).
