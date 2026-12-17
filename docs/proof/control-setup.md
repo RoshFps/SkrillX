@@ -359,7 +359,7 @@ Bootstrap Workflow have no shipped template. See the
 | FOSSA | Dependency vulnerability, license compliance | `FOSSA_API_KEY` | Copy `workflows/fossa.yml` (adapter runs `fossa analyze --static-only-analysis` then `fossa test`), add the key as a secret of the `proof-providers` environment, and verify exact-head `FOSSA` evidence. |
 | QA Bootstrap Workflow | Functional QA | None (the agent API key and app test credentials are repository secrets named in `config.yaml`) | Generate the read-only `.github/workflows/qa.yml` advisory check and trusted `.github/workflows/qa-report.yml` reporter with the `qa-bootstrap` skill, verify the `QA / report` check on a representative pull request, then set `functional-qa=advisory`. Proof records the exact-head check result; it does not run the agent. |
 | AI Engineering Review Adapter, AI QA Review Adapter, AI Security Review Adapter, AI Repository Standards Review Adapter | AI engineering, QA, security, and repository-standards review | `ANTHROPIC_API_KEY` for the reference adapter (another provider's key must be mapped into the review step) | Copy `workflows/ai-pr-review.yml` and set `AI_REVIEW_COMMAND` to a repository-owned adapter that writes each role's result JSON. The workflow runs on `pull_request_target`, so the command runs from the default branch against the head revision read as data, and a pull request cannot change or run code next to the key. The reference adapter `tooling/ai_review_claude.py` reviews the diff with Claude. It is not installed by the installer: copy `tooling/ai_review_claude.py`, `tooling/requirements-ai-review.txt`, and the `pr-review/` directory into the repository at the same relative paths and merge them before configuring the command, because the command runs from the default branch. Then add `ANTHROPIC_API_KEY` as a secret of the `proof-providers` environment ([credential isolation](../providers/README.md#credential-isolation)), then set `AI_REVIEW_SETUP_COMMAND` to `python3 -m pip install --disable-pip-version-check -q -r tooling/requirements-ai-review.txt` (it runs in its own step without the key) and `AI_REVIEW_COMMAND` to `python3 tooling/ai_review_claude.py` and optionally `AI_REVIEW_MODEL` (default `claude-sonnet-5-5`; it must accept adaptive thinking and effort, so a Sonnet or Opus model from 4.6 on). Jobs are skipped until `AI_REVIEW_COMMAND` is set. Verify the four `AI ... Review` checks on a representative PR. Each job posts its role's check and carries self-reported finding counts from its result file in its run-bound evidence artifact. Advisory-only; cannot be promoted. |
-| Repository Soak Command | Runtime soak | None | Copy `workflows/soak.yml` and set `SOAK_COMMAND` to explore scheduled checks. Activation awaits an environment-evidence producer and collection path; the PR reporter only collects git-commit evidence. |
+| Repository Soak Command | Runtime soak | None | Copy `workflows/soak.yml` and set `SOAK_COMMAND` to explore scheduled checks. For exact environment-subject collection, use the optional manual [lifecycle workflow](../providers/lifecycle.md), which runs measured verification probes and a bounded soak. The standalone command workflow alone is not scorecard evidence. |
 | Codex Code Review | AI engineering review | None | Connect the repository to Codex, enable native automatic reviews in Codex settings (recommended) or comment `@codex review`, then set `ai-engineering-review=advisory`. Proof accepts only an exact-head review from `chatgpt-codex-connector[bot]`. |
 
 Functional QA is advisory-only. The PR can edit its execution workflow and
@@ -436,11 +436,21 @@ measurements from another repository or revision. Older or invalid optional
 measurements display **unavailable**, never zero or passed. Public output
 contains no per-file paths or raw scope findings.
 
+Repeated PR-size checks from title/body edits may agree on the same exact
+subject. Proof accepts them only after independently verifying every run and
+artifact and finding identical validated measurements, thresholds, and status.
+It links the newest verified run only after that agreement. A conflicting,
+incomplete, or unverifiable report stays **Unverified**, rather than falling
+back to an older pass. Other duplicate check names remain ambiguous. See the
+[repeated-report provenance contract](producer-contract.md#repeated-pr-size-reports).
+Checks remain optional; advisory limits and missing-evidence behavior do not
+change.
+
 ## Reading scorecard evidence
 
 A sentence under the totals reconciles them with the table: how many
-active checks the totals count, and how many of the listed built-in checks
-are active, checked on the pull request, not activated, or not reported.
+selected checks the totals count, and how many of the listed built-in checks
+are selected, checked on the pull request, not activated, or not reported.
 Custom controls that count toward
 the totals are reported as a number, not by name.
 
@@ -466,8 +476,12 @@ A passing control means its declared producer supplied passing evidence for the
 scored revision. Failed evidence, blocked producers, and unverified results are
 different outcomes. Missing, skipped, stale, or unconfigured evidence must never
 be presented as a pass or as a measured failure. The public scorecard shows
-all 33 trusted built-in catalog controls in a compact table, grouped into quality,
-security, AI/QA, and lifecycle checks. Each entry shows its name, ID, purpose,
+all 33 trusted built-in catalog controls in an always-visible overview near the
+top, grouped as selected, available to adopt, and relevant later. Each name links
+to its detailed evidence or adoption guidance below. Unknown selection and
+checks on separate subjects are labeled explicitly. Only selected applicable
+checks count toward the score; checks remain optional and advanced lifecycle
+verification remains manual. Detailed entries show their name, ID, purpose,
 and validated effective mode and evidence status when reported. Evidence
 labels are **Passed**, **Failed**, **Blocked**, **Unverified**,
 **Not activated**, **Not reported**, and **Checked on the PR** (the policy
@@ -499,6 +513,22 @@ publication timestamp records when that snapshot was published, not when the
 checks ran. The dashboard does not assert that the snapshot is the current PR
 head. The public revision digest identifies the snapshot without exposing a raw
 commit SHA; open the source run to inspect its PR and commit.
+
+The HTML scorecard checks its own site's `scorecard.json` without using the browser
+cache on load, when returning to the tab, and every 60 seconds while visible.
+A **Matches the latest published snapshot** message compares the source run,
+attempt, subject digest, and publication timestamp; it does not establish current
+main, the latest PR head, successful CI, or passing controls. A newer validated
+publication shows an older-results notice and **Refresh latest** link. Refresh is
+manual, preserves the current section, and requests the published page again; it
+does not start CI or enable checks. Results and missing evidence remain visible.
+
+Offline, malformed, older, or inconsistent metadata leaves freshness unknown;
+a previously confirmed newer-publication notice survives a failed recheck. With
+JavaScript disabled, freshness is explicitly not checked and the refresh link
+remains available. Tabs opened before this feature shipped need one manual page
+reload to acquire it. Snapshot age alone does not mark results stale. These display
+checks do not alter evidence provenance, optional activation, or enforcement.
 
 Test totals, changed-line coverage, and repository validator counts can
 appear on the dashboard as **self-reported** measurements. The Validate

@@ -26,16 +26,16 @@ CONFIG_FILES = {
 }
 # Provider-specific hints supplement (never replace) the provider contracts.
 PROVIDER_HINTS = {
-    "github-codeql": ("PROOF_CODEQL_LANGUAGES", "proof/control-setup.md"),
-    "github-codeql-default-setup": (None, "proof/control-setup.md"),
+    "github-codeql": ("PROOF_CODEQL_LANGUAGES", "providers/codeql.md"),
+    "github-codeql-default-setup": (None, "providers/codeql.md"),
     "github-dependency-review": ("PROOF_DEPENDENCY_REVIEW_ENABLED", "proof/control-setup.md"),
     "sonarqube": ("SONAR_HOST_URL", "providers/sonarqube.md"),
     "snyk-code": ("SNYK_CODE_ENABLED", "providers/snyk.md"),
     "snyk-open-source": ("SNYK_OPEN_SOURCE_ENABLED", "providers/snyk.md"),
     "fossa": ("FOSSA_ENABLED", "providers/fossa.md"),
-    "trivy-repository-vulnerabilities": ("PROOF_TRIVY_DEPENDENCIES_ENABLED", "proof/control-setup.md"),
-    "trivy-repository-iac": ("PROOF_TRIVY_IAC_ENABLED", "proof/control-setup.md"),
-    "github-artifact-attestations": ("PROOF_ARTIFACT_PROVENANCE_ENABLED", "proof/control-setup.md"),
+    "trivy-repository-vulnerabilities": ("PROOF_TRIVY_DEPENDENCIES_ENABLED", "providers/independent-security.md"),
+    "trivy-repository-iac": ("PROOF_TRIVY_IAC_ENABLED", "providers/independent-security.md"),
+    "github-artifact-attestations": ("PROOF_ARTIFACT_PROVENANCE_ENABLED", "providers/independent-security.md"),
 }
 
 
@@ -121,16 +121,7 @@ def render_guide(catalog: dict, providers: dict) -> str:
              "## All 33 checks", ""]
     for control in catalog["controls"]:
         identifier = control["id"]
-        selection = providers["selections"].get(identifier)
-        if selection is None:
-            lines.extend([f"### {identifier}", "", f"**{control['name']}** — {control['purpose']}.", "",
-                          f"- Stage / evidence subject: `{control['stage']}` / `{control['evidence_subject']}`.",
-                          "- Provider selection: none built in yet. Selecting this check reports missing",
-                          "  evidence until you add a provider to `.proof/providers.yaml` and its producer runs.",
-                          f"- Verification: require authoritative evidence for the exact `{control['evidence_subject']}`; see the common verification, enforcement, and disabling steps above.",
-                          ""])
-            continue
-        selected = selection["authoritative"]
+        selected = providers["selections"][identifier]["authoritative"]
         provider = providers["providers"][selected]
         hint = hints(control, selected, provider)
         alternatives = [pid for pid, value in providers["providers"].items() if identifier in value.get("capabilities", []) and pid != selected]
@@ -147,7 +138,7 @@ def render_guide(catalog: dict, providers: dict) -> str:
             lines.extend(["Alternatively, explicitly adopt `artifact-provenance.yml` for independent",
                           "published-asset verification or native build provenance. The installed",
                           "standalone workflow does not require lifecycle adoption; see the",
-                          "[setup guide](proof/control-setup.md).", ""])
+                          "[independent setup guide](providers/independent-security.md).", ""])
     return "\n".join(lines)
 
 

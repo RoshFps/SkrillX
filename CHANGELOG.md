@@ -8,6 +8,20 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+- Add optional signed lifecycle providers. A manual `lifecycle-verification.yml`
+  workflow builds an isolated verification image, runs Trivy, CycloneDX, local
+  ZAP, deployment, runtime and soak checks, and attests the typed receipt. The
+  scorecard imports that receipt only when both `PROOF_LIFECYCLE_ENABLED=true`
+  and `PROOF_SCORECARD_STAGE=lifecycle` are set, and the collection step uses
+  the `workflow_run` pull-request identity. See [lifecycle setup](docs/providers/lifecycle.md).
+- Add independent Trivy dependency and IaC scans (`trivy.yml`, opt-in through
+  `PROOF_TRIVY_DEPENDENCIES_ENABLED` and `PROOF_TRIVY_IAC_ENABLED`) and exact
+  release-asset verification in `artifact-provenance.yml`, without deployment.
+  See [independent security](docs/providers/independent-security.md).
+- Add CodeQL default-setup provenance as a provider and a [CodeQL guide](docs/providers/codeql.md).
+  Every catalog check now has a built-in provider, so the activation index and
+  `skrillx doctor` list one for each.
+
 ## [2.3.0] - 2026-12-14
 
 ### CI security: off `pull_request_target`
