@@ -20,7 +20,8 @@ developing the toolkit,
 the [Guardrails to Proof migration](proof/migrating-from-guardrails.md),
 and the [changelog](../CHANGELOG.md) with [v1.0.0 release notes](releases/v1.0.0.md).
 
-The [activation index](activation.md) covers all 33 checks. The
+The [activation index](activation.md) covers all 33 checks. [SDLC checkpoints](sdlc-checkpoints.md) place them around each decision, and
+[checkpoint commands](checkpoints.md) plan them and verify handoff receipts. The
 [reading evidence guide](proof/reading-evidence.md) preserves detailed setup,
 provider limitations, and scorecard interpretation.
 
