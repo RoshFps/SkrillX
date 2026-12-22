@@ -44,6 +44,30 @@ class CheckpointPlanTests(unittest.TestCase):
             code = checkpoints.main(list(arguments))
         return code, output.getvalue()
 
+    def old_git(self, version, returncode=129):
+        """Stand in for a Git that rejects the options, whichever Git runs the tests."""
+        def run(command, **_):
+            if command == ["git", "version"]:
+                return subprocess.CompletedProcess(command, 0, stdout=version, stderr="")
+            raise subprocess.CalledProcessError(returncode, command)
+        return patch.object(checkpoints.subprocess, "run", run)
+
+    def test_old_git_is_named_instead_of_a_raw_command(self):
+        with self.old_git("git version 2.43.0\n"):
+            value = checkpoints.plan(self.target, "pre-commit")
+            code, output = self.invoke("run", "--target", str(self.target))
+        self.assertTrue(any("need Git 2.44 or newer, but this machine has Git 2.43" in gap for gap in value["gaps"]), value["gaps"])
+        self.assertIsNone(value["subject"])
+        self.assertEqual(code, 2)
+        self.assertIn("Checkpoint unavailable: Checkpoints need Git 2.44 or newer", output)
+        self.assertNotIn("--no-lazy-fetch", output)
+
+    def test_other_git_failures_are_not_blamed_on_the_version(self):
+        for version, returncode in (("git version 2.44.0", 129), ("git version 3.0.1", 129), ("git version 2.43.0", 128), ("unknown", 129)):
+            with self.subTest(version=version, returncode=returncode), self.old_git(version, returncode), \
+                    self.assertRaises(subprocess.CalledProcessError):
+                checkpoints.git(self.target, "rev-parse", "HEAD")
+
     def test_plan_entrypoint_text_and_json_remain_read_only(self):
         before = self.inventory()
         code, output = self.invoke("plan", "--target", str(self.target), "--json")

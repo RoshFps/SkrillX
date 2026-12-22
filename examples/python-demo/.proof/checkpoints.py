@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -26,11 +27,35 @@ DECISIONS = {
 EARLY = {"coding-finished", "pre-commit", "commit-creation", "pre-push"}
 
 
+MINIMUM_GIT = (2, 44)  # first release with --no-lazy-fetch, which keeps index reads offline
+
+
+class GitTooOld(ValueError):
+    """Git rejected an option that this adapter needs."""
+
+
+def git_version(environment: dict) -> tuple[int, int] | None:
+    try:
+        output = subprocess.run(["git", "version"], capture_output=True, text=True, env=environment, timeout=30, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(r"\b(\d+)\.(\d+)", output)
+    return (int(found[1]), int(found[2])) if found else None
+
+
 def git(target: Path, *args: str, binary=False, input_data=None):
     environment = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TZ") if key in os.environ}
     environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-    result = subprocess.run(["git", "--no-optional-locks", "--no-lazy-fetch", "--no-replace-objects", "-c", "credential.helper=", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
-                             "-C", str(target), *args], capture_output=True, input=input_data, env=environment, timeout=30, check=True)
+    try:
+        result = subprocess.run(["git", "--no-optional-locks", "--no-lazy-fetch", "--no-replace-objects", "-c", "credential.helper=", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
+                                 "-C", str(target), *args], capture_output=True, input=input_data, env=environment, timeout=30, check=True)
+    except subprocess.CalledProcessError as error:
+        # 129 is Git's usage error, which is how an older Git answers an option it does not know.
+        found = git_version(environment) if error.returncode == 129 else None
+        if found and found < MINIMUM_GIT:
+            raise GitTooOld(f"Checkpoints need Git {MINIMUM_GIT[0]}.{MINIMUM_GIT[1]} or newer, but this machine has "
+                            f"Git {found[0]}.{found[1]}. Update Git and run the command again.") from error
+        raise
     return result.stdout if binary else result.stdout.decode().strip()
 
 
@@ -134,6 +159,8 @@ def plan(target: Path, checkpoint: str, *, operation: str | None = None) -> dict
             result["subject"] = {"type": "git-commit", "revision": head}
         else:
             result["gaps"].append("Supply the actual working/range, PR, artifact or environment subject; no subject was inferred from HEAD.")
+    except GitTooOld as error:
+        result["gaps"].append(str(error))
     except (OSError, ValueError, subprocess.SubprocessError):
         result["gaps"].append("Git subject unavailable or unsupported; inspect repository root, HEAD and index conflicts.")
     evaluator = trusted_module("proof/evaluate.py", "evaluate.py")
