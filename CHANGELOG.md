@@ -8,6 +8,10 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-22
+
+### Checkpoints, lifecycle providers and scans
+
 - Add SDLC checkpoints: `skrillx checkpoint plan` lists which adopted checks
   apply at pre-commit, pre-push, pre-merge and other checkpoints without running
   anything; `checkpoint run --checkpoint pre-commit` scans an isolated copy of the
@@ -30,8 +34,6 @@ or evidence contracts require a major release and migration guidance.
 - Add CodeQL default-setup provenance as a provider and a [CodeQL guide](docs/providers/codeql.md).
   Every catalog check now has a built-in provider, so the activation index and
   `skrillx doctor` list one for each.
-
-## [2.3.0] - 2026-12-14
 
 ### CI security: off `pull_request_target`
 
@@ -90,7 +92,10 @@ or evidence contracts require a major release and migration guidance.
 - Isolate coverage Git processes in tests, and page through PR reviews in the demo.
 - Bump scanner action pins in the installed workflows, the shipped templates
   and the demo: `github/codeql-action` v4.39.5, `SonarSource/sonarqube-scan-action`
-  v8.5.1, `actions/dependency-review-action` v5.0.1.
+  v9.0.0, `actions/dependency-review-action` v5.0.1, `sigstore/cosign-installer`
+  v4.1.4, `actions/upload-pages-artifact` v5.0.1.
+- Group CodeQL action updates in Dependabot, so `init` and `analyze` always move
+  to the same version in one pull request.
 - Clear a CodeQL clear-text storage false positive in the doctor tests; the
   fixture held secret names, not values.
 - Exclude the deliberately unsafe Semgrep TLS rule fixtures from CodeQL analysis.
@@ -688,4 +693,5 @@ Initial public release.
 [0.2.0]: https://github.com/RoshFps/SkrillX/releases/tag/v0.2.0
 [1.0.0]: https://github.com/RoshFps/SkrillX/releases/tag/v1.0.0
 [2.2.0]: https://github.com/RoshFps/SkrillX/releases/tag/v2.2.0
-[Unreleased]: https://github.com/RoshFps/SkrillX/compare/v2.2.0...HEAD
+[2.3.0]: https://github.com/RoshFps/SkrillX/releases/tag/v2.3.0
+[Unreleased]: https://github.com/RoshFps/SkrillX/compare/v2.3.0...HEAD
