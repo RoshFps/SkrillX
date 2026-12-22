@@ -84,7 +84,7 @@ _TOKEN_PATTERN = re.compile(
     r"(?<![\w\[-])(" + "|".join(re.escape(token) for token in sorted(TOKENS, key=len, reverse=True)) + r")(?![\w\]-])"
 )
 _HEADING = re.compile(r"^(What ran and passed|What failed|What remains unverified|Not activated|Components|Capabilities|"
-                      r"Guardrails diagnostics|Planned changes|Toolkit check|Toolkit doctor|Summary|Quick start)\b.*$")
+                      r"Proof diagnostics|Planned changes|Toolkit check|Toolkit doctor|Summary|Quick start)\b.*$")
 _NEXT = re.compile(r"^(\s+)(Next:)")
 # Lower-case states are colored only in the state column at the start of a row.
 STATES = {"verified": ("green",), "configured": ("cyan",), "installed": ("cyan",), "missing": ("red",)}
