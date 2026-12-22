@@ -8,6 +8,12 @@ or evidence contracts require a major release and migration guidance.
 
 ## [Unreleased]
 
+- `skrillx checkpoint` names the problem when Git is older than 2.44, instead of
+  printing the internal Git command and its exit status.
+- The HTML scorecard says Proof instead of its old name, Guardrails, and
+  `skrillx doctor` highlights the Proof diagnostics heading.
+- Show the HTML scorecard in the README.
+
 ## [2.3.0] - 2026-12-22
 
 ### Checkpoints, lifecycle providers and scans
