@@ -140,7 +140,8 @@ purpose so the TLS rules can prove they fire; every other path is analyzed.
 
 This workflow is not a provider, capability, or required check. It owns the
 complete Pages deployment in `dedicated` mode; integrate the renderer into an
-existing site workflow instead when the repository already uses Pages.
+existing site workflow instead when the repository already uses Pages. The
+site is uploaded with pinned `actions/upload-pages-artifact` v5.0.1.
 
 The workflow passes `PROOF_SCORECARD_BADGE_PAGES_ACCESS` to the
 reconciler, which checks live repository visibility before reading evidence or
