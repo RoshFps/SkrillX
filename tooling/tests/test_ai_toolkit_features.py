@@ -196,7 +196,7 @@ class SavedCheckTests(unittest.TestCase):
         code, out, _ = run_cli("report", "--target", str(self.target), "--html", str(custom), "--json")
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["dashboard"], str(custom))
-        self.assertIn("Guardrails Scorecard", custom.read_text(encoding="utf-8"))
+        self.assertIn("Proof Scorecard", custom.read_text(encoding="utf-8"))
 
         with patch("webbrowser.open") as opened:
             code, _, _ = run_cli("report", "--target", str(self.target), "--open")
