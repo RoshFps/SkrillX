@@ -42,21 +42,26 @@ skrillx                               # prints the quick start
 | 4 | `skrillx doctor` | Reports what is installed, configured, and verified, and the next step for each gap. |
 | 5 | `skrillx check --html` | Runs the scan and writes an HTML scorecard dashboard. |
 
-What's new in this version:
+`skrillx check --html` writes one offline page that shows what passed, what is
+still unverified and the next step for each gap:
 
-- **HTML scorecard dashboard.** `skrillx check --html` or
-  `skrillx report --open` renders the latest result as a single offline page
-  with status filters, search, and light/dark themes.
-- **Clearer terminal output.** Colored PASS / FAIL / NO_RESULT, a one-line
-  summary, a quick start when run bare, and "did you mean" hints for typos.
-  Plain output in pipes and CI, or with `--no-color` / `NO_COLOR=1`.
-- **Find skills fast.** `skrillx skills list` shows what each skill does;
-  `skills search security` and `skills show code-review` find and explain one.
-- **Tab completion.** `skrillx completion bash|zsh|fish`.
-- **Faster test runs.** `tooling/test.sh` runs test modules in parallel.
-- **Up-to-date pins.** The workflow templates pin every GitHub Action to its latest release.
+![Proof scorecard for the Python demo: 7 of 15 checks passed, 8 unverified](docs/assets/scorecard.svg)
 
-See the [changelog](CHANGELOG.md#220---2026-10-17) for details.
+What's new in 2.3.0:
+
+- **Checkpoints.** `skrillx checkpoint plan` shows which checks apply before a
+  commit, push or merge, and `skrillx checkpoint run` scans exactly what you
+  staged. Needs Git 2.44 or newer. See [checkpoints](docs/checkpoints.md).
+- **Lean starter install.** A fresh `skrillx init` adds a small starter set.
+  Existing installations keep their current behavior.
+- **Safer CI.** No Proof workflow uses `pull_request_target`, and jobs that hold
+  credentials never check out code from forks.
+- **Clearer diagnostics.** `skrillx doctor` lists all 33 checks with what is
+  missing, without running anything.
+- **More optional providers.** Signed lifecycle verification, Trivy scans and
+  CodeQL default setup.
+
+See the [changelog](CHANGELOG.md#230---2026-12-22) for details.
 
 ## What the toolkit brings together
 
