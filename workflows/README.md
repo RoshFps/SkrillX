@@ -393,6 +393,7 @@ scorecards evaluate pull-request development and do not import later-stage
 artifact/environment companions. Missing evidence and actual failed
 results remain visible. See [lifecycle setup and trust](../docs/providers/lifecycle.md)
 for BuildKit, pinned fixture, sandbox, signature and bootstrap requirements.
+Cosign is installed with pinned `sigstore/cosign-installer` v4.1.4.
 
 ## Independent provenance and Trivy starters
 
