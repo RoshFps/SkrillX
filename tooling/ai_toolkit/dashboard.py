@@ -110,7 +110,7 @@ TEMPLATE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Guardrails Scorecard — {status}</title>
+<title>Proof Scorecard — {status}</title>
 <style>
 :root {{
   --bg:#f6f7f9; --panel:#fff; --ink:#1b1f24; --muted:#5b6470; --line:#e3e6ea;
@@ -175,7 +175,7 @@ footer {{ margin-top:32px; color:var(--muted); font-size:12px; }}
 <main>
   <div class="top">
     <div>
-      <h1>Guardrails Scorecard</h1>
+      <h1>Proof Scorecard</h1>
       <p>Policy <b>{policy}</b> · operation <b>{operation}</b> · {subject_type} <code title="{revision_full}">{revision}</code></p>
     </div>
     <span class="badge {status_class}">{status} · {decision}</span>
