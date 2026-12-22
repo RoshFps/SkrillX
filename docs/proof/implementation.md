@@ -71,7 +71,8 @@ runtime producers. See [architecture](architecture.md) and
 installations require `--refresh-existing --scorecard-badge`. Refresh detects
 the installer-owned optional set and keeps it current. Symmetric removal uses
 `--refresh-existing --remove-scorecard-badge` and refuses symlinks or
-consumer-owned collisions.
+consumer-owned collisions. The workflow uploads the site with pinned
+`actions/upload-pages-artifact` v5.0.1; the badge workflow test checks that pin.
 
 The native **Scorecard Workflow** badge is GitHub's workflow conclusion. The
 optional **Latest PR Scorecard** is the newest accepted PR readiness and
